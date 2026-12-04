@@ -1,23 +1,24 @@
 {% extends "base.html" %}{% block title %}Robin evals{% endblock %}{% block body %}
 <h1>Robin evals</h1>
-<p class="muted">Each suite is one pass over the eval cases; each case is an ordinary agent run, judged from its own log.
+<p class="muted">A suite is a named pick of cases from the master; each suite run is one pass over it, with an id. Each case is an ordinary agent run, judged from its own log.
 Pass needs the outcome, the must-nots and the budget to pass. "Can't tell" means the log didn't show enough, or a
 judge question is still pending.</p>
-{% if not suites %}<p>No suites yet. Run <code>uv run robin-evals run</code>.</p>{% else %}
-<h2>Suites</h2>
-<table><tr><th>Suite</th><th>Started</th><th>Label</th><th>Commit</th><th class="num">Pass</th><th class="num">Fail</th>
+<p>Suite: <a href="/">all</a>{% for n in suite_names %} · {% if n == suite %}<b>{{ n }}</b>{% else %}<a href="/?suite={{ n }}">{{ n }}</a>{% endif %}{% endfor %}</p>
+{% if not runs %}<p>No suite runs yet. Run <code>uv run robin-evals run core-skills</code>.</p>{% else %}
+<h2>Suite runs</h2>
+<table><tr><th>Run</th><th>Suite</th><th>Started</th><th>Label</th><th>Commit</th><th class="num">Pass</th><th class="num">Fail</th>
 <th class="num">Can't tell</th><th class="num">Not run</th><th class="num">Tokens</th><th class="num">Agent time</th></tr>
-{% for s in suites %}<tr><td><a href="/suites/{{ s.id }}">{{ s.id }}</a></td><td>{{ s.started_at|dt }}</td><td>{{ s.label or '' }}</td>
+{% for s in runs %}<tr><td><a href="/runs/{{ s.id }}">{{ s.id }}</a></td><td>{{ s.suite }}</td><td>{{ s.started_at|dt }}</td><td>{{ s.label or '' }}</td>
 <td><code>{{ s.robin_commit or '' }}</code></td><td class="num r-pass">{{ s.counts.pass }}</td><td class="num r-fail">{{ s.counts.fail }}</td>
 <td class="num r-cant_tell">{{ s.counts.cant_tell }}</td><td class="num">{{ s.counts.not_run + s.counts.not_scored }}</td>
 <td class="num">{{ '{:,}'.format(s.tokens) }}</td><td class="num">{{ (s.seconds // 60)|int }} min</td></tr>{% endfor %}</table>
 
-<h2>Each case, suite by suite</h2>
-<p class="muted">Newest suite on the left. Click a cell for its run.</p>
-<table><tr><th>Case</th><th>Site</th>{% for s in suites %}<th><a href="/suites/{{ s.id }}">{{ s.id[:4] }}</a><br><span class="muted">{{ (s.started_at|dt)[5:10] }}</span></th>{% endfor %}</tr>
-{% for skill, items in by_skill.items() %}<tr><th colspan="{{ suites|length + 2 }}">{{ skill|capitalize }}</th></tr>
+<h2>Each case, run by run</h2>
+<p class="muted">Newest run on the left. Click a cell for its agent run in robin-main.</p>
+<table><tr><th>Case</th><th>Site</th>{% for s in runs %}<th><a href="/runs/{{ s.id }}">{{ s.id[:4] }}</a><br><span class="muted">{{ s.suite }}</span><br><span class="muted">{{ (s.started_at|dt)[5:10] }}</span></th>{% endfor %}</tr>
+{% for skill, items in by_skill.items() %}<tr><th colspan="{{ runs|length + 2 }}">{{ skill|capitalize }}</th></tr>
 {% for name, c in items %}<tr><td>{{ name }}</td><td class="muted">{{ c.site }}</td>
-{% for s in suites %}{% set r = c.cells.get(s.id) %}{% if r %}{% set res = r.result or 'not_scored' %}
+{% for s in runs %}{% set r = c.cells.get(s.id) %}{% if r %}{% set res = r.result or 'not_scored' %}
 <td class="cell r-{{ res }}" title="{% for ch in r.checks or [] %}{{ ch.name }}: {{ ch.result }} ({{ ch.found }})&#10;{% endfor %}">
 {% if r.run_id %}<a href="{{ robin_url }}/runs/{{ r.run_id }}">{{ {'pass':'pass','fail':'fail','cant_tell':'?','not_run':'—','not_scored':'…'}[res] }}</a>{% else %}—{% endif %}</td>
 {% else %}<td class="cell muted"></td>{% endif %}{% endfor %}</tr>{% endfor %}{% endfor %}</table>

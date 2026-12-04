@@ -1,5 +1,5 @@
-"""The results database: one row per suite run, one row per case run inside it. Its own SQLite file, never
-robin-main's."""
+"""The results database: one row per suite run (a suite's cases run once, with an id), one row per case run inside
+it. Its own SQLite file, never robin-main's."""
 
 import json
 import sqlite3
@@ -8,16 +8,16 @@ from contextlib import contextmanager
 from robin_evals.config import RESULTS_DB
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS suites (
-  id TEXT PRIMARY KEY, pack TEXT, label TEXT, robin_commit TEXT, evals_commit TEXT, models TEXT, status TEXT,
+CREATE TABLE IF NOT EXISTS suite_runs (
+  id TEXT PRIMARY KEY, suite TEXT, master TEXT, label TEXT, robin_commit TEXT, evals_commit TEXT, models TEXT, status TEXT,
   started_at REAL, ended_at REAL, cases_total INTEGER, notes TEXT
 );
 CREATE TABLE IF NOT EXISTS results (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, suite_id TEXT, case_name TEXT, skill TEXT, site TEXT, agent_id TEXT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, suite_run_id TEXT, case_name TEXT, skill TEXT, site TEXT, agent_id TEXT,
   repeat INTEGER DEFAULT 1, run_id TEXT, prompt TEXT, result TEXT, outcome TEXT, budget TEXT, must_not TEXT,
   checks TEXT, metrics TEXT, judge TEXT, scored_at REAL, created_at REAL
 );
-CREATE INDEX IF NOT EXISTS results_suite ON results(suite_id, id);
+CREATE INDEX IF NOT EXISTS results_suite_run ON results(suite_run_id, id);
 CREATE INDEX IF NOT EXISTS results_case ON results(case_name);
 """
 JSON_COLS = {"models", "checks", "metrics", "judge"}

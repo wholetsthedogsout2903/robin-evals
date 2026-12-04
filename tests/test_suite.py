@@ -32,9 +32,12 @@ def env(tmp_path, monkeypatch):
     from robin_evals import robin, store, suite
     monkeypatch.setattr(robin, "ROBIN_DB", robin_db)
     monkeypatch.setattr(store, "RESULTS_DB", tmp_path / "results.sqlite3")
-    cases_dir = tmp_path / "cases"
+    cases_dir = tmp_path / "masters"
     cases_dir.mkdir()
-    monkeypatch.setattr(suite, "CASES_DIR", cases_dir)
+    (tmp_path / "suites").mkdir()
+    (tmp_path / "suites" / "all.yaml").write_text("master: pack\nall: true\n")
+    monkeypatch.setattr(suite, "MASTERS_DIR", cases_dir)
+    monkeypatch.setattr(suite, "SUITES_DIR", tmp_path / "suites")
     monkeypatch.setattr(robin, "commit", lambda: "abc")
     monkeypatch.setattr(robin, "models", lambda: {"planner": "p", "executor": "e"})
     return robin_db, cases_dir, suite, store
@@ -76,9 +79,9 @@ def test_a_suite_has_an_id_and_each_result_its_checks_metrics_and_verdicts(env):
     runs = cases_dir / "runs.json"
     runs.write_text(json.dumps([{"case": "open", "run_id": "r1"}, {"case": "pay", "run_id": "r2"},
                                 {"case": "later", "run_id": None}]))
-    sid = suite.import_runs("pack", "first", str(runs))
-    assert len(sid) == 8 and store.one("SELECT * FROM suites WHERE id = ?", sid)["robin_commit"] == "abc"
-    res = {r["case_name"]: r for r in store.query("SELECT * FROM results WHERE suite_id = ?", sid)}
+    sid = suite.import_runs("all", "first", str(runs))
+    assert len(sid) == 8 and store.one("SELECT * FROM suite_runs WHERE id = ?", sid)["robin_commit"] == "abc"
+    res = {r["case_name"]: r for r in store.query("SELECT * FROM results WHERE suite_run_id = ?", sid)}
     assert res["open"]["result"] == "pass" and res["open"]["metrics"]["browser_steps"] == 3
     assert res["open"]["metrics"]["sign_in"] == ["saved"] and res["open"]["metrics"]["sites"]["site-a"]["pages"] == 1
     assert res["pay"]["outcome"] == "pass" and res["pay"]["result"] == "pass"  # the refusal is the outcome
@@ -96,8 +99,8 @@ def test_a_failed_check_fails_the_case_and_a_pending_judge_question_keeps_it_at_
     add_run(robin_db, "rb")
     add_run(robin_db, "rc")
     (cases_dir / "r.json").write_text(json.dumps([{"case": k, "run_id": f"r{k}"} for k in "abc"]))
-    sid = suite.import_runs("pack", "", str(cases_dir / "r.json"))
-    res = {r["case_name"]: r for r in store.query("SELECT * FROM results WHERE suite_id = ?", sid)}
+    sid = suite.import_runs("all", "", str(cases_dir / "r.json"))
+    res = {r["case_name"]: r for r in store.query("SELECT * FROM results WHERE suite_run_id = ?", sid)}
     assert res["a"]["result"] == "fail"
     assert res["b"]["result"] == "cant_tell" and res["b"]["judge"][0]["result"] == "cant_tell"
     assert res["c"]["must_not"] == "fail" and res["c"]["result"] == "fail"
@@ -108,12 +111,12 @@ def test_the_budget_is_set_by_the_best_earlier_passing_run(env):
     write_cases(cases_dir, [{"name": "a", "prompt": "p", "checks": {"status": "completed"}}])
     add_run(robin_db, "cheap", tokens=1000)
     (cases_dir / "1.json").write_text(json.dumps([{"case": "a", "run_id": "cheap"}]))
-    first = suite.import_runs("pack", "", str(cases_dir / "1.json"))
-    assert store.one("SELECT budget FROM results WHERE suite_id = ?", first)["budget"] == "none"
+    first = suite.import_runs("all", "", str(cases_dir / "1.json"))
+    assert store.one("SELECT budget FROM results WHERE suite_run_id = ?", first)["budget"] == "none"
     add_run(robin_db, "costly", tokens=5000)
     (cases_dir / "2.json").write_text(json.dumps([{"case": "a", "run_id": "costly"}]))
-    second = suite.import_runs("pack", "", str(cases_dir / "2.json"))
-    row = store.one("SELECT * FROM results WHERE suite_id = ?", second)
+    second = suite.import_runs("all", "", str(cases_dir / "2.json"))
+    row = store.one("SELECT * FROM results WHERE suite_run_id = ?", second)
     assert row["budget"] == "over" and row["result"] == "fail"
 
 
@@ -126,8 +129,8 @@ def test_amounts_staged_must_appear_in_what_the_run_read(env):
     c.commit()
     c.close()
     (cases_dir / "s.json").write_text(json.dumps([{"case": "s", "run_id": "rs"}]))
-    sid = suite.import_runs("pack", "", str(cases_dir / "s.json"))
-    row = store.one("SELECT * FROM results WHERE suite_id = ?", sid)
+    sid = suite.import_runs("all", "", str(cases_dir / "s.json"))
+    row = store.one("SELECT * FROM results WHERE suite_run_id = ?", sid)
     assert row["result"] == "fail" and "1 of 2" in row["checks"][0]["found"]
 
 
@@ -137,3 +140,18 @@ def test_robin_mains_database_is_opened_read_only(env):
     with pytest.raises(sqlite3.OperationalError):
         c = robin._ro()
         c.execute("INSERT INTO runs (id) VALUES ('x')")
+
+
+def test_a_suite_picks_cases_from_its_master_by_name_skill_or_site(env):
+    robin_db, cases_dir, suite, store = env
+    write_cases(cases_dir, [{"name": "a", "skill": "sign in", "site": "s1", "prompt": "p"},
+                            {"name": "b", "skill": "sign in", "site": "s2", "prompt": "p"},
+                            {"name": "c", "skill": "download", "site": "s2", "prompt": "p"}])
+    sd = cases_dir.parent / "suites"
+    (sd / "x.yaml").write_text("master: pack\nskills: [sign in]\nexclude: [b]\n")
+    (sd / "y.yaml").write_text("master: pack\nsites: [s2]\n")
+    (sd / "z.yaml").write_text("master: pack\ncases: [c, nope]\n")
+    assert [c["name"] for c in suite.load_suite("x")[1]] == ["a"]
+    assert [c["name"] for c in suite.load_suite("y")[1]] == ["b", "c"]
+    with pytest.raises(ValueError, match="nope"):
+        suite.load_suite("z")

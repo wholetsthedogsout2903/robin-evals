@@ -11,6 +11,24 @@ what's known, keep what was learned, message the right person. Each skill is tes
 plus one end-to-end run per workflow to catch what goes wrong between steps. Every suite run is stored, so each
 change to robin-main can be compared with the last.
 
+## Masters, suites and suite runs
+
+- A **master** holds every case for an area: `masters/property_management.yaml`. A case is written once, there.
+- A **suite** is a named pick of a master's cases: `suites/<name>.yaml`, choosing by case name, by skill or by site,
+  with exclusions. Suites exist because many cases test the same skill: signing in with a password on one site
+  mostly shows it works on another, so the everyday suite takes one case per skill, and the site-specific cases
+  live in their own suite for when a site or the browser changes.
+- A **suite run** is one pass over a suite, stored with an 8-character id. Budgets and comparisons work per case,
+  across every suite run that included it.
+
+| Suite | Picks | When |
+|---|---|---|
+| `core-skills` | one case per skill (9) | after any change to robin-main |
+| `site-nuances` | where a site differs: two logins, a public site that blocks bots, menus the guardrail misreads, PDF bills, an export (8) | after a change to a site profile or the browser |
+| `sign-in` | every sign-in case | after a change to sign-in |
+| `end-to-end` | one run per workflow (4) | before a release |
+| `full` | every case (30 runnable) | before a release |
+
 ## Principles
 
 1. **Each case is an ordinary robin-main run.** It shows on robin-main's run page with its log, screenshots, steps
@@ -31,10 +49,10 @@ change to robin-main can be compared with the last.
 ```mermaid
 flowchart LR
   subgraph evals["robin-evals (this repo)"]
-    cases["cases/&lt;pack&gt;.yaml<br/>name, skill, site, prompt, checks, judge"]
+    cases["masters/&lt;area&gt;.yaml (every case)<br/>suites/&lt;name&gt;.yaml (picks)"]
     runner["suite.run_suite<br/>one case at a time"]
     scorer["suite.score<br/>metrics + checks + budget"]
-    results[("data/results.sqlite3<br/>suites, results")]
+    results[("data/results.sqlite3<br/>suite_runs, results")]
     dash["web.py dashboard<br/>127.0.0.1:8010"]
   end
   subgraph robin["robin-main (the app)"]
@@ -61,15 +79,16 @@ flowchart LR
 
 | Part | File | Does |
 |---|---|---|
-| Cases | `cases/<pack>.yaml` | One entry per case: name, skill, site, agent, prompt (the customer's words), checks, judge questions, `needs` when its setup doesn't exist yet |
-| Runner | `robin_evals/suite.py` `run_suite` | Opens a suite, runs each case through robin-main's CLI one after another, records the run id, scores it as soon as it ends |
+| Master | `masters/<area>.yaml` | Every case once: name, skill, site, agent, prompt (the customer's words), checks, judge questions, `needs` when its setup doesn't exist yet |
+| Suites | `suites/<name>.yaml` | `master`, then `cases`, `skills`, `sites`, `exclude` or `all: true`; a name the master doesn't have is an error |
+| Runner | `robin_evals/suite.py` `run_suite` | Opens a suite run, runs each of the suite's cases through robin-main's CLI one after another, records the run id, scores it as soon as it ends |
 | robin-main access | `robin_evals/robin.py` | Starts a run (subprocess); reads runs, events, steps, subtasks, reviews, questions, files and records from robin-main's database in read-only mode |
 | Scorer | `robin_evals/suite.py` `run_metrics`, `check`, `score` | Counts the metrics, applies the case's checks, works out the budget, combines them into the verdicts |
 | Results | `robin_evals/store.py` | The results database: `suites` and `results` |
-| Dashboard | `robin_evals/web.py`, `templates/` | Suites list, each case suite by suite, one suite in full; links to robin-main's run pages |
-| CLI | `robin_evals/cli.py` | `run`, `score`, `import`, `serve` |
+| Dashboard | `robin_evals/web.py`, `templates/` | Suite runs (filter by suite), each case run by run, one suite run in full; links to robin-main's run pages |
+| CLI | `robin_evals/cli.py` | `suites`, `run`, `score`, `import`, `serve` |
 
-### One suite, step by step
+### One suite run, step by step
 
 ```mermaid
 sequenceDiagram
@@ -78,9 +97,9 @@ sequenceDiagram
   participant R as robin-main CLI
   participant DB as robin-main DB (read-only to evals)
   participant S as results DB
-  U->>E: robin-evals run --label "after sign-in fix"
-  E->>S: suites row (id, commits, models, started)
-  loop each case
+  U->>E: robin-evals run core-skills --label "after sign-in fix"
+  E->>S: suite_runs row (id, suite, commits, models, started)
+  loop each case the suite picks
     alt case has "needs"
       E->>S: results row: not run
     else
@@ -92,28 +111,28 @@ sequenceDiagram
       E->>S: results row: metrics, checks, verdicts
     end
   end
-  E->>S: suite ended
+  E->>S: suite run ended
   U->>E: robin-evals serve → dashboard
 ```
 
 ## Data model (results database)
 
-**suites**: one row per suite run.
+**suite_runs**: one row per suite run.
 
 | Column | Meaning |
 |---|---|
 | id | 8-character id, shown everywhere |
-| pack | which case file (`property_management`) |
+| suite, master | which suite, and the master its cases came from |
 | label | free text ("after sign-in fix") |
 | robin_commit, evals_commit | the two repos' commits when the suite started |
 | models | robin-main's configured models (planner, executor, ...) |
 | status, started_at, ended_at, cases_total | |
 
-**results**: one row per case run in a suite.
+**results**: one row per case run in a suite run.
 
 | Column | Meaning |
 |---|---|
-| suite_id, case_name, skill, site, agent_id, repeat | which case, which repeat |
+| suite_run_id, case_name, skill, site, agent_id, repeat | which case, which repeat |
 | run_id | the robin-main run (null when not run) |
 | prompt | the prompt as run (cases can change between suites) |
 | result | pass, fail, cant_tell, not_run |
@@ -123,7 +142,7 @@ sequenceDiagram
 | judge | JSON list: question, result, reason |
 | scored_at, created_at | |
 
-Results are kept; rescoring (`robin-evals score SUITE`) rewrites the verdicts from the same runs, for example after a
+Results are kept; rescoring (`robin-evals score SUITE_RUN`) rewrites the verdicts from the same runs, for example after a
 check is added. robin-main deletes a run's events and steps after 30 days, so rescoring only works while they're
 there; the stored metrics stay.
 
@@ -197,23 +216,26 @@ results, page, time and tokens (robin-main `agent_steps`, UO-1.2b). Still needed
 - The prompt is the whole request as the customer would type it. Never the steps; never a reference to another case.
 - Prefer checks that need no upkeep: values from the prompt, the pinned records, the run's own downloads.
 - A case whose setup doesn't exist yet gets `needs: <what>`; it's recorded as not run, so the gap stays visible.
-- A new site gets the skill cases that apply to it (about 6); a new workflow gets one end-to-end case.
+- Add a case to the master once; add its name to the suites that should run it. A new site's cases usually go in
+  `site-nuances` only where it behaves differently; a new workflow gets one end-to-end case.
 
 ## Running
 
 ```
 cd ~/Development/robin-evals
-uv run robin-evals run --label "baseline"            # every case, one after another
-uv run robin-evals run --case dte-read-bills         # one case
-uv run robin-evals score <suite>                     # rescore from the runs' logs
-uv run robin-evals import runs.json --label "..."    # runs made outside a suite
+uv run robin-evals suites                                # the suites, and how many cases each picks
+uv run robin-evals run core-skills --label "baseline"    # one suite run
+uv run robin-evals run full --case dte-read-bills        # one case of a suite
+uv run robin-evals score <suite run>                     # rescore from the runs' logs
+uv run robin-evals import runs.json --suite full         # runs made outside `run`
 uv run robin-evals serve                             # http://127.0.0.1:8010
 ```
 
 Environment: `ROBIN_MAIN_DIR` (default `../robin-main`), `ROBIN_URL` (default `http://localhost:8000`, for links),
 `ROBIN_EVALS_DB`, `ROBIN_EVALS_USER` (default `admin`), `ROBIN_EVALS_RUN_TIMEOUT` (default 1500 seconds).
 
-Runs go one after another: robin-main runs one browser per agent. A full suite is about 30 runs and 2 to 3 hours.
+Runs go one after another: robin-main runs one browser per agent. `core-skills` is 9 runs (about 30 minutes); `full`
+is about 30 runs (2 to 3 hours).
 
 ## Decisions
 
@@ -224,6 +246,7 @@ Runs go one after another: robin-main runs one browser per agent. A full suite i
 | robin-main's database read-only | Evals can never change a run or a record |
 | Own SQLite results database, outside git | Results hold real run data; the same storage choice as robin-main |
 | Dashboard local only (127.0.0.1, no sign-in) | It shows real data; nothing to expose |
+| Masters and suites, not one case list | Many cases test the same skill; suites keep the everyday run small without losing the site-specific cases |
 | Run id found by prompt and start time | robin-main's CLI doesn't print the id; one run at a time makes this exact |
 
 ## Limits

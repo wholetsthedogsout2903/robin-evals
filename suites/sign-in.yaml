@@ -1,0 +1,4 @@
+# Every sign-in case. Run after a change to sign-in or to a site's login settings.
+master: property_management
+description: sign-in on every site
+skills: [sign in]

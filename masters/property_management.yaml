@@ -1,5 +1,6 @@
-# Workflow evals on the real sites. Each case is an ordinary agent run, judged from its own log.
-# Run with `uv run robin-evals run [--case NAME] [--label TEXT]`; results on the dashboard (`uv run robin-evals serve`).
+# The master: every eval case for property management. Suites (suites/*.yaml) pick from it.
+# Each case is an ordinary agent run, judged from its own log.
+# Run a suite with `uv run robin-evals run SUITE [--case NAME] [--label TEXT]`; see `uv run robin-evals suites`.
 # Design: docs/design.md. Plan and reasoning: docs/plan.md.
 #
 # Fields: name, skill, site, agent (default: the first agent), prompt (the customer's words, never the steps),

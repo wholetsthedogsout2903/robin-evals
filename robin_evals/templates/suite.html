@@ -1,9 +1,9 @@
-{% extends "base.html" %}{% block title %}Suite {{ suite.id }}{% endblock %}{% block body %}
-<p><a href="/">← Suites</a></p>
-<h1>Suite {{ suite.id }} {% if suite.label %}<span class="muted">· {{ suite.label }}</span>{% endif %}</h1>
-<p class="muted">{{ suite.pack }} · started {{ suite.started_at|dt }}{% if suite.ended_at %} · ended {{ suite.ended_at|dt }}{% endif %}
+{% extends "base.html" %}{% block title %}Suite run {{ suite.id }}{% endblock %}{% block body %}
+<p><a href="/">← Suite runs</a></p>
+<h1>Suite run {{ suite.id }} <span class="muted">· {{ suite.suite }}</span> {% if suite.label %}<span class="muted">· {{ suite.label }}</span>{% endif %}</h1>
+<p class="muted">master {{ suite.master }} · started {{ suite.started_at|dt }}{% if suite.ended_at %} · ended {{ suite.ended_at|dt }}{% endif %}
 · robin-main <code>{{ suite.robin_commit }}</code> · evals <code>{{ suite.evals_commit }}</code> · planner {{ (suite.models or {}).get('planner', '') }} · executor {{ (suite.models or {}).get('executor', '') }}
-{% if earlier %}· compared with <a href="/suites/{{ earlier.id }}">{{ earlier.id }}</a>{% endif %}</p>
+{% if earlier %}· compared with <a href="/runs/{{ earlier.id }}">{{ earlier.id }}</a>{% endif %}</p>
 <p><span class="badge r-pass">{{ suite.counts.pass }} pass</span> <span class="badge r-fail">{{ suite.counts.fail }} fail</span>
 <span class="badge r-cant_tell">{{ suite.counts.cant_tell }} can't tell</span> <span class="badge r-not_run">{{ suite.counts.not_run }} not run</span>
 · {{ '{:,}'.format(suite.tokens) }} tokens · {{ (suite.seconds // 60)|int }} min of agent time</p>

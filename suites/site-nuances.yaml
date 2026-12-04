@@ -1,0 +1,13 @@
+# Cases where one site behaves differently from the others: two logins, a public site with bot blocking, menus the
+# guardrail misreads, bills as PDFs, an export instead of a list. Run after a change to a site profile or the browser.
+master: property_management
+description: where a site differs from the others
+cases:
+  - dwsd-sign-in-saved     # two logins under one site
+  - dwsd-open-bills
+  - dte-open-bills         # menus and filters the guardrail has refused
+  - dte-read-bills         # bills as PDFs
+  - bsa-open               # public site, may block automation
+  - bsa-find-bill          # search by address
+  - stessa-sign-in-saved   # its own sign-in (Auth0)
+  - stessa-export-all      # export instead of reading pages
