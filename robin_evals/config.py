@@ -1,0 +1,13 @@
+"""Where things are. Everything can be overridden by environment variables."""
+
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ROBIN_DIR = Path(os.environ.get("ROBIN_MAIN_DIR", ROOT.parent / "robin-main"))
+ROBIN_DB = Path(os.environ.get("ROBIN_DB", ROBIN_DIR / "data" / "bta.sqlite3"))
+ROBIN_URL = os.environ.get("ROBIN_URL", "http://localhost:8000")      # for links to run pages
+RESULTS_DB = Path(os.environ.get("ROBIN_EVALS_DB", ROOT / "data" / "results.sqlite3"))
+CASES_DIR = ROOT / "cases"
+RUN_USER = os.environ.get("ROBIN_EVALS_USER", "admin")                # the robin-main user the runs are started as
+RUN_TIMEOUT = int(os.environ.get("ROBIN_EVALS_RUN_TIMEOUT", "1500"))  # seconds per run

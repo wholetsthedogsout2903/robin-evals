@@ -1,0 +1,22 @@
+[project]
+name = "robin-evals"
+version = "0.1.0"
+description = "Workflow evals for robin-main's agents on the real sites, with a results database and dashboard"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "jinja2>=3.1",
+    "pyyaml>=6.0",
+    "pypdf>=4.0",
+]
+
+[project.scripts]
+robin-evals = "robin_evals.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
