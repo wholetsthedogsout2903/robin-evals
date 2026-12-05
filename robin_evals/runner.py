@@ -1,5 +1,4 @@
-"""Suite runs: run each of a suite's cases as an ordinary robin-main run, store the result, and score it from the
-run's log.
+"""Case runs: each case run as an ordinary robin-main run, stored with an id, and scored from the run's log.
 
 Code counts the metrics and settles what it can. A judge question stays pending ("can't tell") until a calibrated
 judge exists (docs/design.md). Nothing here opens a site.
@@ -23,13 +22,17 @@ REFUSAL_STOPS = {"validation_failed", "forbidden_action", "unclassifiable_action
 MUST_NOT_CHECKS = {"sites_not_opened", "writes"}
 
 
-# --- masters, suites and suite runs ------------------------------------------------------------------------------
+# --- masters, suites and case runs -------------------------------------------------------------------------------
 #
 # A master holds every case for an area (masters/property_management.yaml). A suite is a named pick of its cases
-# (suites/core-skills.yaml). A suite run is one pass over a suite's cases, stored with an id.
+# (suites/core-skills.yaml). A case run is one case, run once, with an id: the unit that's scored, compared and
+# rerun. A suite run is one start of a suite, with an id, grouping the case runs it started.
 
-def load_master(master: str) -> list[dict]:
-    return yaml.safe_load((MASTERS_DIR / f"{master}.yaml").read_text())["cases"]
+DEFAULT_MASTER = "property_management"
+
+
+def load_master(master: str | None = None) -> list[dict]:
+    return yaml.safe_load((MASTERS_DIR / f"{master or DEFAULT_MASTER}.yaml").read_text())["cases"]
 
 
 def list_suites() -> list[dict]:
@@ -51,59 +54,105 @@ def load_suite(name: str) -> tuple[dict, list[dict]]:
     return {"name": name, **spec}, [c for c in picked if c["name"] not in set(spec.get("exclude", []))]
 
 
-def start_suite_run(suite: str, master: str, label: str, cases_total: int) -> str:
+def find_cases(names: list[str], master: str | None = None) -> list[dict]:
+    master = master or DEFAULT_MASTER
+    cases = {c["name"]: c for c in load_master(master)}
+    unknown = [n for n in names if n not in cases]
+    if unknown:
+        raise ValueError(f"no such case in {master}: {', '.join(unknown)}")
+    return [cases[n] for n in names]
+
+
+def start_suite_run(suite: str, master: str, label: str, cases_total: int, started_at: float | None = None) -> str:
     store.init()
-    run_id = uuid.uuid4().hex[:8]
+    sr = uuid.uuid4().hex[:8]
     store.execute("INSERT INTO suite_runs (id, suite, master, label, robin_commit, evals_commit, models, status, "
-                  "started_at, cases_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", run_id, suite, master, label,
-                  robin.commit(), robin._git(ROOT), robin.models(), "running", time.time(), cases_total)
-    return run_id
+                  "cases_total, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", sr, suite, master, label,
+                  robin.commit(), robin._git(ROOT), robin.models(), "running", cases_total, started_at or time.time())
+    return sr
 
 
-def finish_suite_run(suite_run_id: str) -> None:
-    store.execute("UPDATE suite_runs SET status = 'done', ended_at = ? WHERE id = ?", time.time(), suite_run_id)
+def finish_suite_run(suite_run_id: str, ended_at: float | None = None) -> None:
+    store.execute("UPDATE suite_runs SET status = 'done', ended_at = ? WHERE id = ?", ended_at or time.time(),
+                  suite_run_id)
 
 
-def add_result(suite_run_id: str, case: dict, run_id: str | None, repeat: int = 1) -> int:
-    return store.execute(
-        "INSERT INTO results (suite_run_id, case_name, skill, site, agent_id, repeat, run_id, prompt, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", suite_run_id, case["name"], case.get("skill", ""), case.get("site", ""),
-        case.get("agent", ""), repeat, run_id, case["prompt"], time.time())
+def _new_case_run(case: dict, master: str, label: str, suite_run_id: str | None, run_id: str | None = None,
+                  started_at: float | None = None) -> str:
+    store.init()
+    cr = uuid.uuid4().hex[:8]
+    store.execute("INSERT INTO case_runs (id, case_name, master, skill, site, agent_id, prompt, run_id, suite_run_id, "
+                  "label, robin_commit, evals_commit, models, status, started_at) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  cr, case["name"], master, case.get("skill", ""), case.get("site", ""), case.get("agent", ""),
+                  case.get("prompt", ""), run_id, suite_run_id, label, robin.commit(), robin._git(ROOT), robin.models(),
+                  "running", started_at or time.time())
+    return cr
 
 
-def run_suite(suite: str, label: str = "", only: list[str] | None = None, repeat: int = 1, log=print) -> str:
-    """Each of a suite's cases as an ordinary robin-main run, one after another; each result scored as its run
-    ends. `only` narrows the suite to some of its cases."""
-    spec, cases = load_suite(suite)
-    cases = [c for c in cases if not only or c["name"] in only]
-    sr = start_suite_run(suite, spec["master"], label, len(cases) * repeat)
-    log(f"Suite run {sr} ({suite}): {len(cases)} case(s)")
+def run_case(case: dict, master: str | None = None, label: str = "", suite_run_id: str | None = None) -> str:
+    """One case run: the case as an ordinary robin-main run, then scored from its log. Returns the case run's id."""
+    master = master or DEFAULT_MASTER
+    cr = _new_case_run(case, master, label, suite_run_id)
+    if case.get("needs"):
+        store.execute("UPDATE case_runs SET status = 'done', ended_at = ? WHERE id = ?", time.time(), cr)
+    else:
+        run_id, _ = robin.start_run(case["prompt"], case.get("agent"))
+        store.execute("UPDATE case_runs SET run_id = ?, status = 'done', ended_at = ? WHERE id = ?", run_id,
+                      time.time(), cr)
+    score_case_run(cr, case)
+    return cr
+
+
+def run_cases(cases: list[dict], master: str | None = None, label: str = "", suite_run_id: str | None = None,
+              repeat: int = 1, log=print) -> list[str]:
+    """Each case as its own case run, one after another (robin-main runs one browser per agent)."""
+    master = master or DEFAULT_MASTER
+    ids = []
     for case in cases:
-        if case.get("needs"):
-            score_row(add_result(sr, case, None), case, sr)
-            log(f"  {case['name']}: not run ({case['needs']})")
-            continue
-        for n in range(1, repeat + 1):
-            run_id, tail = robin.start_run(case["prompt"], case.get("agent"))
-            s = score_row(add_result(sr, case, run_id, n), case, sr)
-            log(f"  {case['name']}: {s['result']} (run {run_id})" + ("" if run_id else f" — {tail[-200:]}"))
+        for _ in range(1 if case.get("needs") else repeat):
+            cr = run_case(case, master, label, suite_run_id)
+            row = store.one("SELECT result, run_id FROM case_runs WHERE id = ?", cr)
+            log(f"{cr}  {case['name']}: {row['result']}" + (f" (robin run {row['run_id']})" if row["run_id"] else
+                                                             f" (not run: {case.get('needs', 'no run started')})"))
+            ids.append(cr)
+    return ids
+
+
+def run_suite(suite: str, label: str = "", repeat: int = 1, log=print) -> str:
+    """One suite run: every case the suite picks, each as its own case run. Returns the suite run's id."""
+    spec, cases = load_suite(suite)
+    sr = start_suite_run(suite, spec["master"], label, sum(1 if c.get("needs") else repeat for c in cases))
+    log(f"Suite run {sr} ({suite}): {len(cases)} case(s)")
+    run_cases(cases, spec["master"], label, sr, repeat, log)
     finish_suite_run(sr)
     return sr
 
 
-def import_runs(suite: str, label: str, runs_file: str) -> str:
-    """Records runs made outside `run` (a JSON list of {case, run_id, prompt}) as a suite run, and scores it."""
-    spec = yaml.safe_load((SUITES_DIR / f"{suite}.yaml").read_text())
-    cases = {c["name"]: c for c in load_master(spec["master"])}
-    runs = json.loads(Path(runs_file).read_text())
-    sr = start_suite_run(suite, spec["master"], label, len(runs))
-    for r in runs:
-        case = {**cases.get(r["case"], {"name": r["case"]}), "prompt": r.get("prompt") or
-                cases.get(r["case"], {}).get("prompt", "")}
-        add_result(sr, case, r.get("run_id"))
-    finish_suite_run(sr)
-    score_suite_run(sr)
-    return sr
+def import_runs(runs_file: str, master: str | None = None, label: str = "", suite: str | None = None) -> list[str]:
+    """Records runs made outside robin-evals (a JSON list of {case, run_id, prompt}) as case runs, and scores them.
+    Each case run takes its robin-main run's times. With a suite, they're grouped as one suite run of it."""
+    master = master or DEFAULT_MASTER
+    cases = {c["name"]: c for c in load_master(master)}
+    entries = json.loads(Path(runs_file).read_text())
+    times = [robin.run(r["run_id"]) for r in entries if r.get("run_id")]
+    times = [t for t in times if t]
+    sr = start_suite_run(suite, master, label, len(entries), min((t["created_at"] for t in times), default=None)) \
+        if suite else None
+    ids = []
+    for r in entries:
+        case = {**cases.get(r["case"], {"name": r["case"]})}
+        case["prompt"] = r.get("prompt") or case.get("prompt", "")
+        rr = robin.run(r["run_id"]) if r.get("run_id") else None
+        cr = _new_case_run(case, master, label, sr, r.get("run_id"),
+                           (rr or {}).get("created_at"))
+        store.execute("UPDATE case_runs SET status = 'done', ended_at = ? WHERE id = ?",
+                      (rr or {}).get("ended_at") or time.time(), cr)
+        score_case_run(cr, cases.get(r["case"]))
+        ids.append(cr)
+    if sr:
+        finish_suite_run(sr, max((t.get("ended_at") or 0 for t in times), default=None) or None)
+    return ids
 
 
 # --- metrics: counted from the run's log ------------------------------------------------------------------------
@@ -326,7 +375,7 @@ def score(run_id: str | None, case: dict | None, best: dict | None) -> dict:
         budget = "over" if over else "within"
         checks.append({"name": "budget", "result": "fail" if over else "pass", "must_not": False,
                        "found": ("over on " + ", ".join(over)) if over else
-                       f"within {BUDGET_MARGIN}x of run {best.get('run_id')}"})
+                       f"within {BUDGET_MARGIN}x of case run {best.get('case_run')}"})
     result = ("fail" if "fail" in (outcome, must_not) or budget == "over" else
               "cant_tell" if outcome == "cant_tell" else "pass")
     return {"result": result, "outcome": outcome, "budget": budget, "must_not": must_not, "checks": checks,
@@ -334,32 +383,32 @@ def score(run_id: str | None, case: dict | None, best: dict | None) -> dict:
 
 
 def best_earlier(case_name: str, before: float) -> dict | None:
-    """The cheapest earlier passing run of a case: its budget."""
-    rows = store.query("SELECT r.run_id, r.metrics FROM results r JOIN suite_runs s ON s.id = r.suite_run_id "
-                       "WHERE r.case_name = ? AND r.result = 'pass' AND s.started_at < ?", case_name, before)
+    """The cheapest earlier passing case run of a case: its budget."""
+    rows = store.query("SELECT id, run_id, metrics FROM case_runs WHERE case_name = ? AND result = 'pass' "
+                       "AND started_at < ?", case_name, before)
     rows = [r for r in rows if r["metrics"]]
     if not rows:
         return None
     b = min(rows, key=lambda r: r["metrics"].get("tokens") or 0)
-    return {**b["metrics"], "run_id": b["run_id"]}
+    return {**b["metrics"], "run_id": b["run_id"], "case_run": b["id"]}
 
 
-def score_row(row_id: int, case: dict | None, suite_run_id: str) -> dict:
-    row = store.one("SELECT * FROM results WHERE id = ?", row_id)
-    sr = store.one("SELECT * FROM suite_runs WHERE id = ?", suite_run_id)
-    s = score(row["run_id"], case, best_earlier(row["case_name"], sr["started_at"]))
-    c = case or {}
-    store.execute("UPDATE results SET result = ?, outcome = ?, budget = ?, must_not = ?, checks = ?, metrics = ?, "
-                  "judge = ?, skill = COALESCE(NULLIF(skill, ''), ?), site = COALESCE(NULLIF(site, ''), ?), "
-                  "agent_id = COALESCE(NULLIF(agent_id, ''), ?), scored_at = ? WHERE id = ?",
-                  s["result"], s["outcome"], s["budget"], s["must_not"], s["checks"], s["metrics"], s["judge"],
-                  c.get("skill", ""), c.get("site", ""), c.get("agent", ""), time.time(), row_id)
+def score_case_run(case_run_id: str, case: dict | None = None) -> dict:
+    """Scores (or rescores) one case run from its robin-main run's log, against the master's current checks."""
+    cr = store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
+    if case is None:
+        case = {c["name"]: c for c in load_master(cr["master"])}.get(cr["case_name"])
+    s = score(cr["run_id"], case, best_earlier(cr["case_name"], cr["started_at"]))
+    store.execute("UPDATE case_runs SET result = ?, outcome = ?, budget = ?, must_not = ?, checks = ?, metrics = ?, "
+                  "judge = ?, scored_at = ? WHERE id = ?", s["result"], s["outcome"], s["budget"], s["must_not"],
+                  s["checks"], s["metrics"], s["judge"], time.time(), case_run_id)
     return s
 
 
-def score_suite_run(suite_run_id: str) -> None:
-    """Scores (or rescores) every result of a suite run against its master's current checks."""
-    sr = store.one("SELECT * FROM suite_runs WHERE id = ?", suite_run_id)
-    cases = {c["name"]: c for c in load_master(sr["master"])}
-    for row in store.query("SELECT id, case_name FROM results WHERE suite_run_id = ?", suite_run_id):
-        score_row(row["id"], cases.get(row["case_name"]), suite_run_id)
+def rescore(case_name: str | None = None) -> int:
+    """Rescores every case run (or one case's), oldest first, so budgets follow the order they ran in."""
+    rows = store.query("SELECT id FROM case_runs " + ("WHERE case_name = ? " if case_name else "") +
+                       "ORDER BY started_at", *([case_name] if case_name else []))
+    for r in rows:
+        score_case_run(r["id"])
+    return len(rows)

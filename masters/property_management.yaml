@@ -1,10 +1,10 @@
 # The master: every eval case for property management. Suites (suites/*.yaml) pick from it.
 # Each case is an ordinary agent run, judged from its own log.
-# Run a suite with `uv run robin-evals run SUITE [--case NAME] [--label TEXT]`; see `uv run robin-evals suites`.
+# Run one case with `uv run robin-evals run NAME`, or a suite with `uv run robin-evals run --suite SUITE`.
 # Design: docs/design.md. Plan and reasoning: docs/plan.md.
 #
 # Fields: name, skill, site, agent (default: the first agent), prompt (the customer's words, never the steps),
-# checks (code, from the log; see robin_evals/suite.py `check`), judge (questions for a calibrated judge; pending until
+# checks (code, from the log; see robin_evals/runner.py `check`), judge (questions for a calibrated judge; pending until
 # one exists), needs (set when the case's setup doesn't exist yet: it's recorded as not run).
 #
 # Checks: status, sign_in (saved|typed), sign_in_seconds_max, reached_url (regex), download {ext, min_lines},

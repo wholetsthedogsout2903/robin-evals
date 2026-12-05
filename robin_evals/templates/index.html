@@ -1,26 +1,26 @@
 {% extends "base.html" %}{% block title %}Robin evals{% endblock %}{% block body %}
 <h1>Robin evals</h1>
-<p class="muted">A suite is a named pick of cases from the master; each suite run is one pass over it, with an id. Each case is an ordinary agent run, judged from its own log.
-Pass needs the outcome, the must-nots and the budget to pass. "Can't tell" means the log didn't show enough, or a
-judge question is still pending.</p>
-<p>Suite: <a href="/">all</a>{% for n in suite_names %} · {% if n == suite %}<b>{{ n }}</b>{% else %}<a href="/?suite={{ n }}">{{ n }}</a>{% endif %}{% endfor %}</p>
-{% if not runs %}<p>No suite runs yet. Run <code>uv run robin-evals run core-skills</code>.</p>{% else %}
-<h2>Suite runs</h2>
-<table><tr><th>Run</th><th>Suite</th><th>Started</th><th>Label</th><th>Commit</th><th class="num">Pass</th><th class="num">Fail</th>
-<th class="num">Can't tell</th><th class="num">Not run</th><th class="num">Tokens</th><th class="num">Agent time</th></tr>
-{% for s in runs %}<tr><td><a href="/runs/{{ s.id }}">{{ s.id }}</a></td><td>{{ s.suite }}</td><td>{{ s.started_at|dt }}</td><td>{{ s.label or '' }}</td>
-<td><code>{{ s.robin_commit or '' }}</code></td><td class="num r-pass">{{ s.counts.pass }}</td><td class="num r-fail">{{ s.counts.fail }}</td>
-<td class="num r-cant_tell">{{ s.counts.cant_tell }}</td><td class="num">{{ s.counts.not_run + s.counts.not_scored }}</td>
-<td class="num">{{ '{:,}'.format(s.tokens) }}</td><td class="num">{{ (s.seconds // 60)|int }} min</td></tr>{% endfor %}</table>
+<p class="muted">Each case runs as its own <b>case run</b> (an ordinary robin-main run, judged from its own log), with
+an id. Starting a suite makes a <b>suite run</b>, with an id, grouping the case runs it started. A case passes when
+its outcome, its must-nots and its budget all pass; "?" means the log didn't show enough or a judge question is
+pending.</p>
+<p>Suite: <a href="/">all cases</a>{% for n in suite_names %} · {% if n == suite %}<b>{{ n }}</b>{% else %}<a href="/?suite={{ n }}">{{ n }}</a>{% endif %}{% endfor %}</p>
 
-<h2>Each case, run by run</h2>
-<p class="muted">Newest run on the left. Click a cell for its agent run in robin-main.</p>
-<table><tr><th>Case</th><th>Site</th>{% for s in runs %}<th><a href="/runs/{{ s.id }}">{{ s.id[:4] }}</a><br><span class="muted">{{ s.suite }}</span><br><span class="muted">{{ (s.started_at|dt)[5:10] }}</span></th>{% endfor %}</tr>
-{% for skill, items in by_skill.items() %}<tr><th colspan="{{ runs|length + 2 }}">{{ skill|capitalize }}</th></tr>
-{% for name, c in items %}<tr><td>{{ name }}</td><td class="muted">{{ c.site }}</td>
-{% for s in runs %}{% set r = c.cells.get(s.id) %}{% if r %}{% set res = r.result or 'not_scored' %}
-<td class="cell r-{{ res }}" title="{% for ch in r.checks or [] %}{{ ch.name }}: {{ ch.result }} ({{ ch.found }})&#10;{% endfor %}">
-{% if r.run_id %}<a href="{{ robin_url }}/runs/{{ r.run_id }}">{{ {'pass':'pass','fail':'fail','cant_tell':'?','not_run':'—','not_scored':'…'}[res] }}</a>{% else %}—{% endif %}</td>
-{% else %}<td class="cell muted"></td>{% endif %}{% endfor %}</tr>{% endfor %}{% endfor %}</table>
-{% endif %}
+<h2>Suite runs{% if suite %} of {{ suite }}{% endif %}</h2>
+{% if not suite_runs %}<p class="muted">None yet. <code>uv run robin-evals run --suite core-skills</code></p>{% else %}
+<table><tr><th>Suite run</th><th>Suite</th><th>Started</th><th>Label</th><th>robin-main</th><th class="num">Pass</th>
+<th class="num">Fail</th><th class="num">?</th><th class="num">Not run</th><th class="num">Tokens</th><th class="num">Agent time</th></tr>
+{% for s in suite_runs %}<tr><td><a href="/suite-runs/{{ s.id }}">{{ s.id }}</a></td><td>{{ s.suite }}</td><td>{{ s.started_at|dt }}</td>
+<td>{{ s.label or '' }}</td><td><code>{{ s.robin_commit or '' }}</code></td>
+<td class="num r-pass">{{ s.counts.pass }}</td><td class="num r-fail">{{ s.counts.fail }}</td><td class="num r-cant_tell">{{ s.counts.cant_tell }}</td>
+<td class="num">{{ s.counts.not_run }}</td><td class="num">{{ '{:,}'.format(s.tokens) }}</td><td class="num">{{ (s.seconds // 60)|int }} min</td></tr>{% endfor %}</table>{% endif %}
+
+<h2>Cases{% if suite %} in {{ suite }}{% endif %}</h2>
+<p><span class="badge r-pass">{{ latest.pass }} pass</span> <span class="badge r-fail">{{ latest.fail }} fail</span>
+<span class="badge r-cant_tell">{{ latest.cant_tell }} ?</span> <span class="badge r-not_run">{{ latest.not_run }} not run</span>
+<span class="muted">by each case's latest case run · {{ never }} never run</span></p>
+<table><tr><th>Case</th><th>Skill</th><th>Site</th><th>Latest case runs (newest first)</th></tr>
+{% for c in cases %}<tr><td><a href="/cases/{{ c.name }}">{{ c.name }}</a>{% if c.needs %}<br><small>not runnable yet: {{ c.needs }}</small>{% endif %}</td>
+<td class="muted">{{ c.skill }}</td><td class="muted">{{ c.site }}</td>
+<td style="white-space:nowrap">{% for h in c.history %}{% set res = h.result or 'not_run' %}<a class="badge r-{{ res }}" style="text-decoration:none;color:inherit;margin-right:2px" href="/case-runs/{{ h.id }}" title="{{ h.id }} · {{ h.started_at|dt }}">{{ short[res] }}</a>{% else %}<span class="muted">never run</span>{% endfor %}</td></tr>{% endfor %}</table>
 {% endblock %}

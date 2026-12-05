@@ -1,5 +1,6 @@
-"""The results database: one row per suite run (a suite's cases run once, with an id), one row per case run inside
-it. Its own SQLite file, never robin-main's."""
+"""The results database. A case run is one case, run once, with an id: the unit that's scored and compared. A
+suite run is one start of a suite, with an id, grouping the case runs it started. A case started on its own has no
+suite run. Its own SQLite file, never robin-main's."""
 
 import json
 import sqlite3
@@ -9,16 +10,17 @@ from robin_evals.config import RESULTS_DB
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS suite_runs (
-  id TEXT PRIMARY KEY, suite TEXT, master TEXT, label TEXT, robin_commit TEXT, evals_commit TEXT, models TEXT, status TEXT,
-  started_at REAL, ended_at REAL, cases_total INTEGER, notes TEXT
+  id TEXT PRIMARY KEY, suite TEXT, master TEXT, label TEXT, robin_commit TEXT, evals_commit TEXT, models TEXT,
+  status TEXT, cases_total INTEGER, started_at REAL, ended_at REAL
 );
-CREATE TABLE IF NOT EXISTS results (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, suite_run_id TEXT, case_name TEXT, skill TEXT, site TEXT, agent_id TEXT,
-  repeat INTEGER DEFAULT 1, run_id TEXT, prompt TEXT, result TEXT, outcome TEXT, budget TEXT, must_not TEXT,
-  checks TEXT, metrics TEXT, judge TEXT, scored_at REAL, created_at REAL
+CREATE TABLE IF NOT EXISTS case_runs (
+  id TEXT PRIMARY KEY, case_name TEXT, master TEXT, skill TEXT, site TEXT, agent_id TEXT, prompt TEXT,
+  run_id TEXT, suite_run_id TEXT, label TEXT, robin_commit TEXT, evals_commit TEXT, models TEXT, status TEXT,
+  result TEXT, outcome TEXT, budget TEXT, must_not TEXT, checks TEXT, metrics TEXT, judge TEXT,
+  started_at REAL, ended_at REAL, scored_at REAL
 );
-CREATE INDEX IF NOT EXISTS results_suite_run ON results(suite_run_id, id);
-CREATE INDEX IF NOT EXISTS results_case ON results(case_name);
+CREATE INDEX IF NOT EXISTS case_runs_case ON case_runs(case_name, started_at);
+CREATE INDEX IF NOT EXISTS case_runs_suite_run ON case_runs(suite_run_id, started_at);
 """
 JSON_COLS = {"models", "checks", "metrics", "judge"}
 
