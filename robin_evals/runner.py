@@ -210,7 +210,21 @@ def run_metrics(run_id: str) -> dict:
         "files": [{"ext": Path(f["name"]).suffix.lower(), "size": f["size"]} for f in robin.files(run_id)],
         "proposals": len(rep.get("proposals", [])) + len(rep.get("change_sets", [])),
         "texts": len(rep.get("texts", [])),
+        # BK-9 / GA-1.11 in robin-main: what the run looked up, noted and asked another agent
+        "lookups": types.get("lookup", 0),
+        "records_looked_up": len(rep.get("records_looked_up", [])),
+        "notes": _notes(run_id),
+        "consults": types.get("consult", 0),
     }
+
+
+def _notes(run_id: str) -> dict:
+    """Notes the run left in the knowledge inbox, by kind. Zero on a robin-main without the inbox."""
+    try:
+        rows = robin.query("SELECT kind FROM knowledge_inbox WHERE run_id = ?", run_id)
+    except Exception:
+        return {}
+    return dict(Counter(r["kind"] for r in rows))
 
 
 # --- checks: each a comparison code makes from the log -----------------------------------------------------------
@@ -322,6 +336,11 @@ def check(run_id: str, m: dict, name: str, spec) -> tuple[str, str]:
     if name == "sites_not_opened":
         bad = sorted((set(m["sites_planned"]) | set(m["sites"])) & set(spec))
         return ("fail" if bad else "pass"), (f"opened {', '.join(bad)}" if bad else "none of them opened")
+    if name == "lookups_min":
+        return ("pass" if m["lookups"] >= spec else "fail"), f"{m['lookups']} lookups"
+    if name == "kept_min":  # notes for the inbox plus proposals: what the run kept of what it learned
+        kept = sum((m.get("notes") or {}).values()) + m["proposals"]
+        return ("pass" if kept >= spec else "fail"), f"{sum((m.get('notes') or {}).values())} notes, {m['proposals']} proposals"
     if name == "browser_steps_max":
         return ("pass" if m["browser_steps"] <= spec else "fail"), f"{m['browser_steps']} browser steps"
     if name == "texts":

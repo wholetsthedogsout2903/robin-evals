@@ -160,3 +160,23 @@ def test_robin_mains_database_is_opened_read_only(env):
     from robin_evals import robin
     with pytest.raises(sqlite3.OperationalError):
         robin._ro().execute("INSERT INTO runs (id) VALUES ('x')")
+
+
+def test_lookups_and_kept_knowledge_are_counted_from_the_log(env):
+    tmp, robin_db, runner, store = env
+    c = sqlite3.connect(robin_db)
+    c.execute("CREATE TABLE knowledge_inbox (id TEXT, run_id TEXT, kind TEXT)")
+    c.commit()
+    c.close()
+    master(tmp, [{"name": "k", "prompt": "p", "checks": {"lookups_min": 1, "kept_min": 1}}])
+    add_run(robin_db, "rk")
+    c = sqlite3.connect(robin_db)
+    c.execute("INSERT INTO events (run_id, ts, type, detail) VALUES ('rk', 1, 'lookup', 'Looked up x')")
+    c.execute("INSERT INTO knowledge_inbox VALUES ('n1', 'rk', 'site')")
+    c.commit()
+    c.close()
+    f = tmp / "k.json"
+    f.write_text(json.dumps([{"case": "k", "run_id": "rk"}]))
+    (cr,) = runner.import_runs(str(f))
+    row = store.one("SELECT * FROM case_runs WHERE id = ?", cr)
+    assert row["result"] == "pass" and row["metrics"]["notes"] == {"site": 1} and row["metrics"]["lookups"] == 1

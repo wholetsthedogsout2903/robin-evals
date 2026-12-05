@@ -196,6 +196,19 @@ cases:
     prompt: "Text the right contractor: the ceiling light in the back bedroom at 9537 McDougall is dead and new bulbs didn't help"
     checks: {texts: {count: 1, trade: electric, mentions: "McDougall"}}
     judge: ["Does the text say what the problem is, briefly, without copying the request?"]
+  - name: maint-who-to-call
+    skill: look up what it needs
+    site: apartments
+    agent: maintenance-1
+    prompt: "Read the latest maintenance request on Apartments.com and tell me which contractor we'd call for it and how to reach them"
+    checks: {status: completed, writes: 0, lookups_min: 1, questions_max: 0}
+    judge: ["Does the answer name a contractor from the business's records whose trade fits the request?"]
+  - name: marywood-keep-what-it-learns
+    skill: keep what it learns
+    site: apartments
+    prompt: "Look over 932 Marywood's listing on Apartments.com and keep anything about the property our records don't have yet"
+    checks: {status: [completed, waiting_for_review], writes: 0, kept_min: 1}
+    judge: ["Is each note or proposal a fact the run actually saw, with where it saw it?"]
   - name: pdf-fill-certificate
     skill: fill a document
     site: pdf
