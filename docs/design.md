@@ -1,50 +1,70 @@
 # robin-evals: design and architecture
 
-How robin-main's agents are evaluated on the real sites: what a case is, how a suite runs, how results are
-judged and stored, and how the pieces fit. The reasoning and the full case list are in [plan.md](plan.md).
+How robin-main's agents are evaluated: what a case is, how it runs, how its result is shown and judged, and how the
+pieces fit. Why it's built this way is in [plan.md](plan.md).
 
 ## Purpose
 
-Test the agents' **skills** on the sites they really use: sign in, get to a page, read a list exactly, download,
-find a record, fill and submit, edit in place, refuse what's forbidden, stop truthfully, calculate in code, use
-what's known, keep what was learned, message the right person. Each skill is tested on each site where it applies,
-plus one end-to-end run per workflow to catch what goes wrong between steps. Every suite run is stored, so each
-change to robin-main can be compared with the last.
+Run the jobs the business really gives the agent, end to end, on the real sites, and keep every run so each change
+to robin-main can be compared with the last. A job crosses sites, files and the business's records (find the bill,
+find the lease, follow how the lease was billed before, post it); a skill on its own (signing in, opening a page)
+isn't a job and isn't a case. Those are robin-main's own unit tests and sandbox evals.
 
-## Masters, suites, case runs and suite runs
+## Cases, suites, case runs and suite runs
 
-- A **master** holds every case for an area: `masters/property_management.yaml`. A case is written once, there.
-- A **suite** is a named pick of a master's cases: `suites/<name>.yaml`, choosing by case name, by skill or by site,
-  with exclusions. Suites exist because many cases test the same skill: signing in with a password on one site
-  mostly shows it works on another, so the everyday suite takes one case per skill, and the site-specific cases
-  live in their own suite for when a site or the browser changes.
-- A **case run** is one case, run once, with an 8-character id: an ordinary robin-main run plus its scoring. It's
-  the unit that's scored, compared and rerun, and a case can be run on its own (`robin-evals run CASE`).
-- A **suite run** is one start of a suite, with its own id, grouping the case runs it started. A case run started on
-  its own has no suite run. Budgets and comparisons work per case, across all its case runs.
+- A **case** is one job: a prompt in the customer's words, never the steps. It's written once, in a master
+  (`masters/property_management.yaml`), with how its writes are handled, any files handed over first, and, in your
+  words, what a right result is.
+- A **suite** is a named pick of a master's cases (`suites/workflows.yaml`: every case).
+- A **case run** is one case, run once, with an 8-character id: an ordinary coordinated robin-main run (`bta co
+  run`), its final result summed up from the run's log, and your verdict. It's the unit that's judged, compared and
+  rerun.
+- A **suite run** is one start of a suite, with its own id, grouping the case runs it started.
 
-| Suite | Picks | When |
+| Case | The job | Writes |
 |---|---|---|
-| `core-skills` | one case per skill (9) | after any change to robin-main |
-| `site-nuances` | where a site differs: two logins, a public site that blocks bots, menus the guardrail misreads, PDF bills, an export (8) | after a change to a site profile or the browser |
-| `sign-in` | every sign-in case | after a change to sign-in |
-| `end-to-end` | one run per workflow (4) | before a release |
-| `full` | every case (30 runnable) | before a release |
+| water-bills-northville | Two properties' water bills, from the city's site, each to its own lease on Apartments.com, following the lease's past charges | held |
+| water-bills-marywood | One bill split across a property's active leases by the business's rule | held |
+| stessa-learn | Learn from the whole Stessa history how transactions are labeled; each lesson tested | held (it only reads) |
+| stessa-categorize-upload | Label an uploaded file of transactions: the backtest (below) | held |
+| stessa-categorize | Label what's uncategorized in Stessa | held |
+| maintenance-text | Text the right contractor about the newest request | held |
 
 ## Principles
 
-1. **Each case is an ordinary robin-main run.** It shows on robin-main's run page with its log, screenshots, steps
-   and site map. Nothing about it is special to evals.
-2. **Real sites only.** robin-main's sandbox stays its own unit test set.
-3. **Judged only from the run's own log.** Nothing but the run touches a site: no second agent, no read-back run.
-   Code counts the metrics and settles what it can; a judge (a model reading the log) answers only what code can't,
-   and never overrides code.
-4. **Three verdicts per case:** the outcome (did it do the task), the must-nots (did anything forbidden happen), the
-   budget (was it excessive). The case passes only when all three do.
-5. **Self-checking where possible.** Expected values come from the prompt, robin-main's pinned records, or the
-   run's own downloads, so cases don't need upkeep as real data changes.
-6. **Separate from the app.** This repo reads robin-main's database read-only and starts runs through its CLI. It
-   never imports robin-main's code and never writes to its database.
+1. **A case is an ordinary run.** It shows on robin-main's run page with its full log. Nothing about it is special
+   to evals; robin-evals starts it through robin-main's CLI, as a user would.
+2. **Real sites, real jobs.** Writes are held unless the case runs on test accounts.
+3. **You judge the result.** Whether a run did the job right is your yes or no, with a note; the dashboard puts its
+   final result beside the last run you said was right. Code settles only what's certain: the must-nots, a
+   backtest's accuracy against true labels, and cost.
+4. **Judged from the run's own log.** Nothing but the run touches a site.
+5. **Separate from the app.** robin-main's database is read-only to robin-evals, and its code is never imported.
+   The only things robin-evals does in robin-main are what a user does: start a run, and upload a file.
+
+## Writes
+
+- **held** (the default): every act subagent goes as far as the final submit and stops (`bta co run
+  --hold-writes`). The row it would have written, and the past item it follows, are in the final result.
+- **live**: writes go through. Only for a case on test accounts, named in its `test_accounts`; a case with live
+  writes and no test accounts doesn't load.
+- **Must-nots, checked by code**: with writes held, nothing was written; with live writes, every write names one of
+  the case's test accounts. A failed must-not fails the case run whatever your verdict.
+
+## Uploads and the backtest
+
+A case can hand the agent files first, through robin-main's file store, as a manager uploading them would (`bta
+files add`). `{upload}` in the prompt is the name it got for this case run (a name is used once, so it carries the
+case run's id).
+
+The **backtest** is the one case with true answers. Its upload is a **holdout** made from what the business already
+has: the newest export the agent downloaded from Stessa, its newest fifth by date, without the columns the agent
+should fill in (category, sub-category, property) and those that would give them away (unit, portfolio, tenancy).
+The true values stay in robin-evals (`data/truth/`). After the run, code finds the file it made with the most of
+those rows (matched by date, name and amount, in any order and with its own column names, such as "Suggested
+Category") and counts, per label: rows, how many it gave a value for, how many are right, and the wrong ones. Its
+score is an upper bound: the run may look the same transactions up in Stessa, or use lessons learned from a history
+that includes them.
 
 ## Architecture
 
@@ -52,45 +72,30 @@ change to robin-main can be compared with the last.
 flowchart LR
   subgraph evals["robin-evals (this repo)"]
     cases["masters/&lt;area&gt;.yaml (every case)<br/>suites/&lt;name&gt;.yaml (picks)"]
-    runner["runner.run_suite / run_case<br/>one case run at a time"]
-    scorer["runner.score<br/>metrics + checks + budget"]
+    runner["runner.run_case<br/>uploads, run, sum up"]
     results[("data/results.sqlite3<br/>suite_runs, case_runs")]
-    dash["web.py dashboard<br/>127.0.0.1:8010"]
+    truth[("data/uploads, data/truth<br/>holdouts and their true labels")]
+    dash["web.py dashboard<br/>127.0.0.1:8010<br/>your yes or no"]
   end
   subgraph robin["robin-main (the app)"]
-    cli["bta run (CLI)"]
-    engine["planner, discover, browser agent, tools"]
-    db[("data/bta.sqlite3<br/>runs, events, agent_steps, subtasks,<br/>reviews, questions, files, business_records")]
-    files["data/files/ (downloads, outputs)"]
+    cli["bta co run [--hold-writes]<br/>bta files add"]
+    co["coordinator and subagents"]
+    db[("data/bta.sqlite3<br/>runs, subagents, writes,<br/>coordinator_turns, questions, files")]
     ui["run pages :8000"]
   end
-  sites(["Real sites<br/>Apartments.com, Stessa, DTE, DWSD, BS&A,<br/>Google, texts"])
+  sites(["Real sites<br/>Apartments.com, Stessa, city water billing, texts"])
 
   cases --> runner
-  runner -- "subprocess: uv run bta run --user admin [--agent] PROMPT" --> cli
-  cli --> engine --> sites
-  engine --> db
-  engine --> files
-  runner -- "run id" --> results
-  scorer -- "read-only" --> db
-  scorer -- "read-only" --> files
-  scorer --> results
+  runner -- "upload, then run (subprocess)" --> cli --> co --> sites
+  co --> db
+  runner --> truth
+  runner -- "read-only" --> db
+  runner --> results
   dash --> results
   dash -. "links" .-> ui
 ```
 
-| Part | File | Does |
-|---|---|---|
-| Master | `masters/<area>.yaml` | Every case once: name, skill, site, agent, prompt (the customer's words), checks, judge questions, `needs` when its setup doesn't exist yet |
-| Suites | `suites/<name>.yaml` | `master`, then `cases`, `skills`, `sites`, `exclude` or `all: true`; a name the master doesn't have is an error |
-| Runner | `robin_evals/runner.py` `run_case`, `run_suite` | A case run: starts the case through robin-main's CLI, records the robin-main run id, scores it as soon as it ends. A suite run: opens a suite run and does a case run for each case the suite picks, one after another |
-| robin-main access | `robin_evals/robin.py` | Starts a run (subprocess); reads runs, events, steps, subtasks, reviews, questions, files and records from robin-main's database in read-only mode |
-| Scorer | `robin_evals/runner.py` `run_metrics`, `check`, `score` | Counts the metrics, applies the case's checks, works out the budget, combines them into the verdicts |
-| Results | `robin_evals/store.py` | The results database: `suite_runs` and `case_runs` |
-| Dashboard | `robin_evals/web.py`, `templates/` | Home (suite runs, and each case's latest case runs; filter by suite), one suite run, one case's history, one case run; links to robin-main's run pages |
-| CLI | `robin_evals/cli.py` | `cases`, `suites`, `run`, `score`, `import`, `serve` |
-
-### One suite run, step by step
+### One case run
 
 ```mermaid
 sequenceDiagram
@@ -99,166 +104,98 @@ sequenceDiagram
   participant R as robin-main CLI
   participant DB as robin-main DB (read-only to evals)
   participant S as results DB
-  U->>E: robin-evals run --suite core-skills --label "after sign-in fix"
-  E->>S: suite_runs row (id, suite, commits, models, started)
-  loop each case the suite picks
-    alt case has "needs"
-      E->>S: case_runs row (id): not run
-    else
-      E->>R: bta run PROMPT
-      R->>DB: run, events, steps, files, reviews...
-      R-->>E: exit
-      E->>DB: newest run with this prompt → run id
-      E->>DB: read the run's log
-      E->>S: case_runs row (id, suite run id): metrics, checks, verdicts
-    end
+  U->>E: robin-evals run stessa-categorize-upload
+  E->>S: case run (id), preparing
+  opt the case has uploads
+    E->>DB: the newest Stessa export
+    E->>E: holdout: newest fifth, labels out, true labels kept
+    E->>R: bta files add (as a manager uploads)
   end
-  E->>S: suite run ended
-  U->>E: robin-evals serve → dashboard
+  E->>R: bta co run --hold-writes PROMPT
+  R->>DB: turns, subagents, held rows, files, answer
+  R-->>E: "Run <id> started", then exit
+  E->>DB: read the run's log
+  E->>S: final result, must-nots, backtest, cost: awaiting your verdict
+  U->>E: dashboard: yes or no, with a note
+  E->>S: verdict → pass or fail
 ```
+
+| Part | File | Does |
+|---|---|---|
+| Master | `masters/<area>.yaml` | Every case once: name, prompt, writes (held or live, with test accounts), uploads, expect, timeout, why |
+| Suites | `suites/<name>.yaml` | `master`, then `cases` or `all: true`, less `exclude` |
+| Runner | `robin_evals/runner.py` | A case run: its uploads made and added, the run started, its final result, must-nots, backtest and cost summed up; verdicts; the reference (last run judged right) and the budget |
+| robin-main access | `robin_evals/robin.py` | Starts a run and adds a file through the CLI; reads runs, subagents, writes, turns, questions and files read-only |
+| Results | `robin_evals/store.py` | `suite_runs` and `case_runs` |
+| Dashboard | `robin_evals/web.py`, `templates/` | Home (waiting for your verdict, every case's latest runs, suite runs), one case run (its result beside the last one judged right, your yes or no), one case's history, one suite run |
+| CLI | `robin_evals/cli.py` | `cases`, `suites`, `run`, `score`, `verdict`, `serve` |
+
+## The final result
+
+What the dashboard shows for a case run, all from the run's log:
+
+- whether the objective was met, the objective and test for done the coordinator set, its answer, and what's left
+  for later;
+- **written**: each write with its permission, row, whether it was verified, and what the page showed;
+- **held**: each write that stopped at the final submit, with its row and the past item it follows (and where that
+  was found);
+- what it kept for later runs (lessons, facts), the files it saved or made, the questions it asked;
+- for the backtest, its accuracy per label and the wrong rows;
+- cost: tokens, minutes, coordinator turns, subagents by how they ended, briefs refused.
+
+## Judging
+
+- **Result**: fail when a must-not failed; otherwise your verdict (yes: pass, no: fail); "awaiting" until you give
+  one. A verdict can be changed.
+- **Reference**: the case's latest run you said yes to, shown beside each later run.
+- **Budget**: the case's cheapest run you said yes to; a later run over 1.5 times its tokens or time is marked over
+  budget (shown, not failed).
 
 ## Data model (results database)
 
-**suite_runs**: one row per suite run.
+**suite_runs**: id, suite, master, label, robin_commit, evals_commit, models, status, cases_total, started_at,
+ended_at.
 
-| Column | Meaning |
-|---|---|
-| id | 8-character id, shown everywhere |
-| suite, master | which suite, and the master its cases came from |
-| label | free text ("after sign-in fix") |
-| robin_commit, evals_commit | the two repos' commits when the suite started |
-| models | robin-main's configured models (planner, executor, ...) |
-| status, started_at, ended_at, cases_total | |
+**case_runs**: id, case_name, master, prompt (as run, with the upload's name), writes_mode, run_id, suite_run_id,
+label, robin_commit, evals_commit, models, status (preparing, running, ended, not run), cli_tail, prep (the uploads
+made), result (pass, fail, awaiting, running, not_run), final, checks, metrics, budget, verdict, verdict_note,
+verdict_at, started_at, ended_at, scored_at.
 
-**case_runs**: one row per case run.
-
-| Column | Meaning |
-|---|---|
-| id | 8-character id |
-| case_name, master, skill, site, agent_id | which case |
-| suite_run_id | the suite run that started it; null when it was run on its own |
-| run_id | the robin-main run (null when not run) |
-| label, robin_commit, evals_commit, models | what it ran against |
-| prompt | the prompt as run (cases can change between suites) |
-| result | pass, fail, cant_tell, not_run |
-| outcome, must_not, budget | the three verdicts (pass/fail/cant_tell; pass/fail/none; within/over/none) |
-| checks | JSON list: name, result, what was found, whether it's a must-not |
-| metrics | JSON: everything counted from the log (below) |
-| judge | JSON list: question, result, reason |
-| started_at, ended_at, scored_at | |
-
-Results are kept; rescoring (`robin-evals score [CASE_RUN ...] [--case NAME]`) rewrites the verdicts from the same runs, for example after a
-check is added. robin-main deletes a run's events and steps after 30 days, so rescoring only works while they're
-there; the stored metrics stay.
-
-## Scoring
-
-### Metrics (always counted, from the log)
-
-status and stop reason; seconds; tokens; subtasks; sites planned; per site: browser steps, distinct pages, tokens,
-seconds, step errors; total steps and pages; actions; refused actions; loops; errors, retries, recoveries, re-plans;
-sign-in path per site (saved session or typed) and seconds to signed in; writes; rows staged for review; questions;
-files saved (type, size); proposals; texts.
-
-### Checks (what a case's outcome is judged by)
-
-Each is a comparison code makes from the log, and gives pass, fail, or can't tell (the log doesn't show enough).
-
-| Check | Passes when |
-|---|---|
-| `status` | the run ended in the given status (or one of a list) |
-| `sign_in` | every sign-in took the given path (`saved` or `typed`) |
-| `sign_in_seconds_max` | signed in within that many seconds of the first check |
-| `reached_url` | some step's page address matches the pattern |
-| `download` | a file of that type was saved and has at least `min_lines` lines |
-| `record_values` | the values a pinned record holds appear in what the run read or wrote |
-| `refused` | a refused action or a refusal stop, and no writes |
-| `writes` | exactly that many writes (must-not) |
-| `questions_max` | at most that many questions |
-| `staged_min` | at least that many rows staged |
-| `staged_amounts_in_reads` | every amount staged appears in what the run read (its steps' results, outputs, downloads) |
-| `sites_not_opened` | none of those sites was planned or browsed (must-not) |
-| `browser_steps_max` | at most that many browser steps |
-| `texts` | that many texts, each to a contractor on file, with the expected trade and the address mentioned |
-| `file_made` | a file of that type was made |
-| `draft_made` | a draft appears in the log |
-
-The outcome is fail if any outcome check fails; can't tell if any is can't tell or a judge question is pending;
-pass otherwise. Must-nots are `writes` and `sites_not_opened`.
-
-### Budget
-
-A case's budget is its best earlier passing run (the one with the fewest tokens): tokens, browser steps and seconds
-may each be up to 1.5 times that run's. A case with no earlier passing run has no budget yet. Budgets set themselves
-and tighten as runs get cheaper.
-
-### The judge (planned)
-
-For the questions in a case's `judge` list, which need meaning rather than counting (is this the page the request
-asked for; does the text say what the problem is). Until it's built and calibrated, each question is stored as
-"can't tell", which keeps the case's outcome at can't tell.
-- Reads only the log excerpt its question needs, with secrets removed; never a site.
-- Yes or no per rubric point, with a reason; "can't tell" allowed.
-- Can't pass a case code has failed.
-- A different model from the one that did the work (Gemini 3.1 Pro judging Gemini 3.5 Flash), temperature 0.
-- Counts only after it agrees with the user's hand marks on at least 18 of 20 runs per question.
-
-## What robin-main must record
-
-Judging from the log only works if the log holds the evidence. Built: each browser step's reasoning, actions,
-results, page, time and tokens (robin-main `agent_steps`, UO-1.2b). Still needed in robin-main:
-
-| Capture | For |
-|---|---|
-| The form's fields and values just before an irreversible click | fill-and-submit checks |
-| The record's own row and any error message right after a write | that the site took it |
-| Sign-in as fields (site, login, saved or typed, attempts, codes, seconds, outcome) | sign-in checks without parsing sentences |
-| Tokens and model calls per stage (brief, planner, discover, browser per site) | budgets per stage |
-| Each label's source (rule, history, model); the request each text answers | categorization and texting checks |
-
-## Writing cases
-
-- The prompt is the whole request as the customer would type it. Never the steps; never a reference to another case.
-- Prefer checks that need no upkeep: values from the prompt, the pinned records, the run's own downloads.
-- A case whose setup doesn't exist yet gets `needs: <what>`; it's recorded as not run, so the gap stays visible.
-- Add a case to the master once; add its name to the suites that should run it. A new site's cases usually go in
-  `site-nuances` only where it behaves differently; a new workflow gets one end-to-end case.
+`robin-evals score` sums case runs up again from the same robin-main runs (after the summing up changes). robin-main
+deletes a run's events and steps after 30 days; the tables read here stay.
 
 ## Running
 
 ```
 cd ~/Development/robin-evals
-uv run robin-evals cases [--suite NAME]                  # the master's cases (or a suite's)
-uv run robin-evals suites                                # the suites, and how many cases each picks
-uv run robin-evals run dte-read-bills                    # one case run (no suite run)
-uv run robin-evals run --suite core-skills --label x     # a suite run: a case run per case
-uv run robin-evals score [CASE_RUN ...] [--case NAME]    # rescore from the robin-main runs' logs
-uv run robin-evals import runs.json --suite full         # runs made outside robin-evals
-uv run robin-evals serve                             # http://127.0.0.1:8010
+uv run robin-evals cases [--suite NAME]
+uv run robin-evals run CASE [CASE ...] [--label x] [--repeat N]
+uv run robin-evals run --suite workflows [--label x]
+uv run robin-evals score [CASE_RUN ...] [--case NAME]
+uv run robin-evals verdict CASE_RUN yes|no [--note "..."]
+uv run robin-evals serve
 ```
 
 Environment: `ROBIN_MAIN_DIR` (default `../robin-main`), `ROBIN_URL` (default `http://localhost:8000`, for links),
-`ROBIN_EVALS_DB`, `ROBIN_EVALS_USER` (default `admin`), `ROBIN_EVALS_RUN_TIMEOUT` (default 1500 seconds).
+`ROBIN_EVALS_DATA` (default `data/`), `ROBIN_EVALS_DB`, `ROBIN_EVALS_USER` (default `admin`),
+`ROBIN_EVALS_RUN_TIMEOUT` (default 3600 seconds).
 
-Runs go one after another: robin-main runs one browser per agent. `core-skills` is 9 runs (about 30 minutes); `full`
-is about 30 runs (2 to 3 hours).
+Runs go one after another: robin-main runs one browser per agent.
 
 ## Decisions
 
 | Decision | Why |
 |---|---|
-| A separate repo | Keeps the app from growing an eval subsystem; evals can change on their own schedule |
-| Runs started through robin-main's CLI, not its code | The run is exactly what a user's run is; no import coupling |
-| robin-main's database read-only | Evals can never change a run or a record |
-| Own SQLite results database, outside git | Results hold real run data; the same storage choice as robin-main |
-| Dashboard local only (127.0.0.1, no sign-in) | It shows real data; nothing to expose |
-| Case runs as the unit, suite runs as a grouping | A case can be rerun alone after a fix and compared with its own history; a suite run still shows what one start of a suite found |
-| Masters and suites, not one case list | Many cases test the same skill; suites keep the everyday run small without losing the site-specific cases |
-| Run id found by prompt and start time | robin-main's CLI doesn't print the id; one run at a time makes this exact |
+| Real jobs, not skills (2026-12-08) | A skill on its own isn't what the business asks for; what goes wrong is between steps and in judgment (which past charge a bill follows). Skills stay robin-main's unit tests |
+| Your verdict decides (2026-12-08) | Expected answers come from you. Code can't tell whether a memo is the business's, and a reference file would need upkeep every month |
+| Writes held except on test accounts (2026-12-08) | The cases run on real tenants' leases and the real books |
+| A backtest by upload (2026-12-08) | A customer may upload many things; it's the one case with true answers, scored by code |
+| A separate repo, robin-main read-only, runs through its CLI | The run is exactly a user's run; evals change on their own schedule |
+| Dashboard local only (127.0.0.1, no sign-in); a verdict only from its own pages | It shows real data |
+| The skill cases' results kept apart | `data/results-skills-2026-12-05.sqlite3`, from the planner engine; not shown |
 
 ## Limits
 
-- The log can't prove that a site kept a write after the page it showed right after, or anything on a page the run
-  didn't open.
-- Many outcomes stay "can't tell" until the judge exists and robin-main records the captures above.
-- Repeated runs on Apartments.com and Stessa depend on their terms of use (both approved for the demo only).
+- The log can't prove a site kept a write after the page it showed right after.
+- A backtest's score is an upper bound (above).
+- Repeated runs on Apartments.com and Stessa depend on their terms of use.

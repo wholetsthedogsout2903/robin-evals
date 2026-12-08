@@ -1,5 +1,6 @@
-"""Everything robin-evals knows about robin-main: starting a run through its CLI, and reading a run's log from its
-database, read-only. robin-main's code isn't imported, so the two repos only share the database's shape."""
+"""Everything robin-evals knows about robin-main: starting a coordinated run and adding a file to the file store,
+both through its CLI as a user would, and reading a run's log from its database, read-only. robin-main's code isn't
+imported, so the two repos only share the CLI and the database's shape."""
 
 import json
 import re
@@ -7,11 +8,10 @@ import sqlite3
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
 
 from robin_evals.config import ROBIN_DB, ROBIN_DIR, RUN_TIMEOUT, RUN_USER
 
-JSON_COLS = {"report", "output", "review_rows", "items", "fields", "data"}
+JSON_COLS = {"report", "flags", "brief", "row", "origin", "items", "answers", "fields"}
 
 
 def _ro():
@@ -41,31 +41,41 @@ def run(run_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
-def subtasks(run_id: str) -> list[dict]:
-    return query("SELECT * FROM subtasks WHERE run_id = ? ORDER BY idx", run_id)
+def subagents(run_id: str) -> list[dict]:
+    return query("SELECT ref, type, kind, status, brief, report, tokens, seconds FROM subagents WHERE run_id = ? "
+                 "ORDER BY seq", run_id)
 
 
-def events(run_id: str) -> list[dict]:
-    return query("SELECT * FROM events WHERE run_id = ? ORDER BY id", run_id)
+def writes(run_id: str) -> list[dict]:
+    return query("SELECT permission, target, row, description, verified, evidence FROM writes WHERE run_id = ? "
+                 "ORDER BY id", run_id)
 
 
-def steps(run_id: str) -> list[dict]:
-    try:
-        return query("SELECT * FROM agent_steps WHERE run_id = ? ORDER BY id", run_id)
-    except sqlite3.OperationalError:  # a robin-main from before the step log
-        return []
+def turns(run_id: str) -> int:
+    return query("SELECT COUNT(*) n FROM coordinator_turns WHERE run_id = ?", run_id)[0]["n"]
+
+
+def questions(run_id: str) -> list[dict]:
+    return query("SELECT items, answers FROM questions WHERE run_id = ? ORDER BY id", run_id)
 
 
 def files(run_id: str) -> list[dict]:
-    return query("SELECT name, path, size FROM files WHERE run_id = ?", run_id)
+    return query("SELECT name, path, size, origin FROM files WHERE run_id = ? ORDER BY created_at", run_id)
 
 
-def records(collection: str) -> list[dict]:
-    """The current version of each active business record of a collection, plus every record's display name (for
-    following links)."""
-    rows = query("SELECT id, collection, fields FROM business_records b WHERE status = 'active' AND version = "
-                 "(SELECT MAX(version) FROM business_records WHERE id = b.id)")
-    return rows
+def file_named(name: str) -> dict | None:
+    rows = query("SELECT name, path, size, origin FROM files WHERE name = ? ORDER BY created_at DESC LIMIT 1", name)
+    return rows[0] if rows else None
+
+
+def latest_download(site: str, name_starts: str = "", ext: str = "") -> dict | None:
+    """The newest file a run downloaded from a site, e.g. its latest export."""
+    for f in query("SELECT name, path, size, origin, created_at FROM files ORDER BY created_at DESC"):
+        o = f["origin"] if isinstance(f["origin"], dict) else {}
+        if (o.get("kind") == "downloaded" and o.get("site") == site and f["name"].startswith(name_starts)
+                and f["name"].lower().endswith(ext.lower())):
+            return f
+    return None
 
 
 def commit() -> str:
@@ -89,25 +99,27 @@ def models() -> dict:
         return {}
 
 
-def start_run(prompt: str, agent: str | None = None) -> tuple[str | None, str]:
-    """Runs one task through robin-main's CLI, as an ordinary run, and returns its id and the CLI's last output."""
+def add_file(path: Path, name: str) -> str:
+    """Adds a file to robin-main's file store, as a manager uploading it would. Returns an error, or ''."""
+    p = subprocess.run(["uv", "run", "bta", "files", "add", str(path), "--name", name, "--user", RUN_USER],
+                       cwd=ROBIN_DIR, capture_output=True, text=True, timeout=120)
+    return "" if p.returncode == 0 else (p.stdout + p.stderr)[-400:]
+
+
+def start_run(prompt: str, hold_writes: bool, timeout: int | None = None) -> tuple[str | None, str]:
+    """Runs one task through the coordinator, as an ordinary run, and returns its id and the CLI's last output.
+    With hold_writes, act subagents go as far as the final submit and stop there."""
     t0 = time.time()
-    cmd = ["uv", "run", "bta", "run", "--user", RUN_USER] + (["--agent", agent] if agent else []) + [prompt]
+    cmd = ["uv", "run", "bta", "co", "run", "--user", RUN_USER] + (["--hold-writes"] if hold_writes else []) + [prompt]
     try:
-        p = subprocess.run(cmd, cwd=ROBIN_DIR, capture_output=True, text=True, timeout=RUN_TIMEOUT)
-        tail = (p.stdout + p.stderr)[-600:]
-    except subprocess.TimeoutExpired:
-        tail = f"timed out after {RUN_TIMEOUT}s"
+        p = subprocess.run(cmd, cwd=ROBIN_DIR, capture_output=True, text=True, timeout=timeout or RUN_TIMEOUT)
+        out = p.stdout + p.stderr
+    except subprocess.TimeoutExpired as e:
+        out = f"{e.stdout or ''}\ntimed out after {timeout or RUN_TIMEOUT}s"
+        out = out.decode() if isinstance(out, bytes) else out
+    m = re.search(r"Run (\w+) started \(coordinator\)", out)
+    if m:
+        return m.group(1), out[-600:]
     rows = query("SELECT id FROM runs WHERE created_at >= ? AND prompt = ? ORDER BY created_at DESC LIMIT 1",
                  t0 - 1, prompt)
-    return (rows[0]["id"] if rows else None), tail
-
-
-def path_of(url: str) -> str:
-    """A page's address with record ids and query values replaced (as robin-main's site map does)."""
-    u = urlsplit(url or "")
-    if not u.netloc:
-        return ""
-    segs = ["*" if re.search(r"\d", s) or len(s) > 30 else s for s in u.path.split("/")]
-    keys = sorted({k for k, _ in parse_qsl(u.query, keep_blank_values=True)})
-    return u.netloc + "/".join(segs) + ("?" + "&".join(f"{k}=*" for k in keys) if keys else "")
+    return (rows[0]["id"] if rows else None), out[-600:]

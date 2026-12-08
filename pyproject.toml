@@ -15,7 +15,10 @@ dependencies = [
 robin-evals = "robin_evals.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8",
+]
 
 [build-system]
 requires = ["hatchling"]

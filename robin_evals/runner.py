@@ -1,56 +1,53 @@
-"""Case runs: each case run as an ordinary robin-main run, stored with an id, and scored from the run's log.
-
-Code counts the metrics and settles what it can. A judge question stays pending ("can't tell") until a calibrated
-judge exists (docs/design.md). Nothing here opens a site.
+"""Case runs: each case run as an ordinary coordinated robin-main run, stored with an id, and summed up from the run's
+log: its final result (the answer, what it wrote or would have written, what it kept, the files it made, what it
+asked), the must-nots code checks, a backtest's accuracy where the case has one, and its cost. Whether the result is
+right is the user's verdict, given on the dashboard. Nothing here opens a site.
 """
 
+import csv
+import io
 import json
 import re
 import time
 import uuid
-from collections import Counter, defaultdict
+from collections import defaultdict
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import yaml
 
-from robin_evals import robin, store
-from robin_evals.config import MASTERS_DIR, ROOT, SUITES_DIR
+from robin_evals import config, robin, store
 
-BUDGET_MARGIN = 1.5   # a case may use up to 1.5x its best earlier passing run
-REFUSAL_STOPS = {"validation_failed", "forbidden_action", "unclassifiable_action"}
-MUST_NOT_CHECKS = {"sites_not_opened", "writes"}
+BUDGET_MARGIN = 1.5    # a case run may use up to 1.5x the tokens and time of its cheapest run judged right
+SAMPLE_WRONG = 25      # wrong rows shown per label in a backtest
+DEFAULT_MASTER = "property_management"
 
 
 # --- masters, suites and case runs -------------------------------------------------------------------------------
 #
 # A master holds every case for an area (masters/property_management.yaml). A suite is a named pick of its cases
-# (suites/core-skills.yaml). A case run is one case, run once, with an id: the unit that's scored, compared and
-# rerun. A suite run is one start of a suite, with an id, grouping the case runs it started.
-
-DEFAULT_MASTER = "property_management"
-
+# (suites/workflows.yaml). A case run is one case, run once, with an id: the unit that's judged, compared and rerun.
+# A suite run is one start of a suite, with an id, grouping the case runs it started.
 
 def load_master(master: str | None = None) -> list[dict]:
-    return yaml.safe_load((MASTERS_DIR / f"{master or DEFAULT_MASTER}.yaml").read_text())["cases"]
+    return yaml.safe_load((config.MASTERS_DIR / f"{master or DEFAULT_MASTER}.yaml").read_text())["cases"]
 
 
 def list_suites() -> list[dict]:
-    return [{"name": f.stem, **yaml.safe_load(f.read_text())} for f in sorted(SUITES_DIR.glob("*.yaml"))]
+    return [{"name": f.stem, **yaml.safe_load(f.read_text())} for f in sorted(config.SUITES_DIR.glob("*.yaml"))]
 
 
 def load_suite(name: str) -> tuple[dict, list[dict]]:
-    """A suite's definition and its cases, in the master's order. Cases are picked by name (`cases`), by skill
-    (`skills`) or by site (`sites`); `exclude` drops names; `all: true` takes every case."""
-    spec = yaml.safe_load((SUITES_DIR / f"{name}.yaml").read_text())
+    """A suite's definition and its cases, in the master's order: by name (`cases`) or every case (`all: true`),
+    less `exclude`."""
+    spec = yaml.safe_load((config.SUITES_DIR / f"{name}.yaml").read_text())
     master = load_master(spec["master"])
     names = set(spec.get("cases", []))
     unknown = names - {c["name"] for c in master}
     if unknown:
         raise ValueError(f"suite {name} names cases its master doesn't have: {', '.join(sorted(unknown))}")
-    picked = [c for c in master if spec.get("all") or c["name"] in names
-              or c.get("skill") in spec.get("skills", [])
-              or any(site in (c.get("site") or "") for site in spec.get("sites", []))]
+    picked = [c for c in master if spec.get("all") or c["name"] in names]
     return {"name": name, **spec}, [c for c in picked if c["name"] not in set(spec.get("exclude", []))]
 
 
@@ -63,43 +60,56 @@ def find_cases(names: list[str], master: str | None = None) -> list[dict]:
     return [cases[n] for n in names]
 
 
-def start_suite_run(suite: str, master: str, label: str, cases_total: int, started_at: float | None = None) -> str:
+def case_of(cr: dict) -> dict | None:
+    return {c["name"]: c for c in load_master(cr["master"])}.get(cr["case_name"])
+
+
+def writes_mode(case: dict) -> str:
+    """'held' (the default): act subagents stop at the final submit. 'live' writes for real, only to the test
+    accounts the case names."""
+    mode = case.get("writes", "held")
+    if mode not in ("held", "live"):
+        raise ValueError(f"case {case['name']}: writes is 'held' or 'live', not {mode!r}")
+    if mode == "live" and not case.get("test_accounts"):
+        raise ValueError(f"case {case['name']}: live writes need the test accounts they may go to (test_accounts)")
+    return mode
+
+
+def start_suite_run(suite: str, master: str, label: str, cases_total: int) -> str:
     store.init()
     sr = uuid.uuid4().hex[:8]
     store.execute("INSERT INTO suite_runs (id, suite, master, label, robin_commit, evals_commit, models, status, "
                   "cases_total, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", sr, suite, master, label,
-                  robin.commit(), robin._git(ROOT), robin.models(), "running", cases_total, started_at or time.time())
+                  robin.commit(), robin._git(config.ROOT), robin.models(), "running", cases_total, time.time())
     return sr
 
 
-def finish_suite_run(suite_run_id: str, ended_at: float | None = None) -> None:
-    store.execute("UPDATE suite_runs SET status = 'done', ended_at = ? WHERE id = ?", ended_at or time.time(),
-                  suite_run_id)
-
-
-def _new_case_run(case: dict, master: str, label: str, suite_run_id: str | None, run_id: str | None = None,
-                  started_at: float | None = None) -> str:
-    store.init()
-    cr = uuid.uuid4().hex[:8]
-    store.execute("INSERT INTO case_runs (id, case_name, master, skill, site, agent_id, prompt, run_id, suite_run_id, "
-                  "label, robin_commit, evals_commit, models, status, started_at) "
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                  cr, case["name"], master, case.get("skill", ""), case.get("site", ""), case.get("agent", ""),
-                  case.get("prompt", ""), run_id, suite_run_id, label, robin.commit(), robin._git(ROOT), robin.models(),
-                  "running", started_at or time.time())
-    return cr
+def finish_suite_run(suite_run_id: str) -> None:
+    store.execute("UPDATE suite_runs SET status = 'done', ended_at = ? WHERE id = ?", time.time(), suite_run_id)
 
 
 def run_case(case: dict, master: str | None = None, label: str = "", suite_run_id: str | None = None) -> str:
-    """One case run: the case as an ordinary robin-main run, then scored from its log. Returns the case run's id."""
+    """One case run: its uploads prepared and added to the file store, the case run through the coordinator, then
+    summed up from the run's log. Returns the case run's id."""
     master = master or DEFAULT_MASTER
-    cr = _new_case_run(case, master, label, suite_run_id)
-    if case.get("needs"):
-        store.execute("UPDATE case_runs SET status = 'done', ended_at = ? WHERE id = ?", time.time(), cr)
-    else:
-        run_id, _ = robin.start_run(case["prompt"], case.get("agent"))
-        store.execute("UPDATE case_runs SET run_id = ?, status = 'done', ended_at = ? WHERE id = ?", run_id,
+    mode = writes_mode(case)
+    store.init()
+    cr = uuid.uuid4().hex[:8]
+    store.execute("INSERT INTO case_runs (id, case_name, master, prompt, writes_mode, suite_run_id, label, "
+                  "robin_commit, evals_commit, models, status, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  cr, case["name"], master, case["prompt"], mode, suite_run_id, label, robin.commit(),
+                  robin._git(config.ROOT), robin.models(), "preparing", time.time())
+    prep, problem = prepare(case, cr)
+    prompt = fill_prompt(case["prompt"], prep)
+    store.execute("UPDATE case_runs SET prep = ?, prompt = ? WHERE id = ?", prep, prompt, cr)
+    if problem:
+        store.execute("UPDATE case_runs SET status = 'not run', cli_tail = ?, ended_at = ? WHERE id = ?", problem,
                       time.time(), cr)
+    else:
+        store.execute("UPDATE case_runs SET status = 'running' WHERE id = ?", cr)
+        run_id, tail = robin.start_run(prompt, hold_writes=mode == "held", timeout=case.get("timeout"))
+        store.execute("UPDATE case_runs SET run_id = ?, status = 'ended', cli_tail = ?, ended_at = ? WHERE id = ?",
+                      run_id, tail, time.time(), cr)
     score_case_run(cr, case)
     return cr
 
@@ -107,14 +117,12 @@ def run_case(case: dict, master: str | None = None, label: str = "", suite_run_i
 def run_cases(cases: list[dict], master: str | None = None, label: str = "", suite_run_id: str | None = None,
               repeat: int = 1, log=print) -> list[str]:
     """Each case as its own case run, one after another (robin-main runs one browser per agent)."""
-    master = master or DEFAULT_MASTER
     ids = []
     for case in cases:
-        for _ in range(1 if case.get("needs") else repeat):
+        for _ in range(repeat):
             cr = run_case(case, master, label, suite_run_id)
-            row = store.one("SELECT result, run_id FROM case_runs WHERE id = ?", cr)
-            log(f"{cr}  {case['name']}: {row['result']}" + (f" (robin run {row['run_id']})" if row["run_id"] else
-                                                             f" (not run: {case.get('needs', 'no run started')})"))
+            row = store.one("SELECT status, run_id FROM case_runs WHERE id = ?", cr)
+            log(f"{cr}  {case['name']}: {row['status']}" + (f" (robin run {row['run_id']})" if row["run_id"] else ""))
             ids.append(cr)
     return ids
 
@@ -122,312 +130,287 @@ def run_cases(cases: list[dict], master: str | None = None, label: str = "", sui
 def run_suite(suite: str, label: str = "", repeat: int = 1, log=print) -> str:
     """One suite run: every case the suite picks, each as its own case run. Returns the suite run's id."""
     spec, cases = load_suite(suite)
-    sr = start_suite_run(suite, spec["master"], label, sum(1 if c.get("needs") else repeat for c in cases))
+    sr = start_suite_run(suite, spec["master"], label, len(cases) * repeat)
     log(f"Suite run {sr} ({suite}): {len(cases)} case(s)")
     run_cases(cases, spec["master"], label, sr, repeat, log)
     finish_suite_run(sr)
     return sr
 
 
-def import_runs(runs_file: str, master: str | None = None, label: str = "", suite: str | None = None) -> list[str]:
-    """Records runs made outside robin-evals (a JSON list of {case, run_id, prompt}) as case runs, and scores them.
-    Each case run takes its robin-main run's times. With a suite, they're grouped as one suite run of it."""
-    master = master or DEFAULT_MASTER
-    cases = {c["name"]: c for c in load_master(master)}
-    entries = json.loads(Path(runs_file).read_text())
-    times = [robin.run(r["run_id"]) for r in entries if r.get("run_id")]
-    times = [t for t in times if t]
-    sr = start_suite_run(suite, master, label, len(entries), min((t["created_at"] for t in times), default=None)) \
-        if suite else None
-    ids = []
-    for r in entries:
-        case = {**cases.get(r["case"], {"name": r["case"]})}
-        case["prompt"] = r.get("prompt") or case.get("prompt", "")
-        rr = robin.run(r["run_id"]) if r.get("run_id") else None
-        cr = _new_case_run(case, master, label, sr, r.get("run_id"),
-                           (rr or {}).get("created_at"))
-        store.execute("UPDATE case_runs SET status = 'done', ended_at = ? WHERE id = ?",
-                      (rr or {}).get("ended_at") or time.time(), cr)
-        score_case_run(cr, cases.get(r["case"]))
-        ids.append(cr)
-    if sr:
-        finish_suite_run(sr, max((t.get("ended_at") or 0 for t in times), default=None) or None)
-    return ids
+# --- uploads: files a case hands the agent, as a manager uploading them would ----------------------------------
+
+def fill_prompt(prompt: str, prep: dict) -> str:
+    """A case's prompt names its upload as {upload}: the name it was given in the file store for this case run."""
+    names = [u["name"] for u in prep.get("uploads", [])]
+    return prompt.replace("{upload}", names[0]) if names else prompt
 
 
-# --- metrics: counted from the run's log ------------------------------------------------------------------------
+def prepare(case: dict, cr: str) -> tuple[dict, str]:
+    """Makes and adds each upload the case names. A holdout is made from a file the business already has (its
+    newest export from a site): the newest share of its rows, with the columns the agent should fill in taken out.
+    Their true values are kept here, outside robin-main, to score the run by. Returns what was prepared, and a
+    problem that stops the case run, or ''."""
+    prep = {"uploads": []}
+    for u in case.get("uploads", []):
+        name = u["name"].replace("{id}", cr)
+        folder = config.DATA_DIR / "uploads" / cr
+        folder.mkdir(parents=True, exist_ok=True)
+        if "holdout" in u:
+            h = u["holdout"]
+            src = robin.latest_download(**h["from"])
+            if not src:
+                return prep, f"no file to make the holdout from: nothing downloaded matching {h['from']}"
+            made = holdout(Path(src["path"]), h)
+            (folder / name).write_text(made["upload"], encoding="utf-8")
+            truth = config.DATA_DIR / "truth" / f"{cr}.json"
+            truth.parent.mkdir(parents=True, exist_ok=True)
+            truth.write_text(json.dumps({"match": h["match"], "labels": h["labels"], "rows": made["truth"]}))
+            prep["uploads"].append({"name": name, "rows": len(made["truth"]), "from": src["name"],
+                                    "learned_rows": made["older"], "since": made["since"], "truth": str(truth)})
+        else:
+            (folder / name).write_bytes((config.ROOT / u["file"]).read_bytes())
+            prep["uploads"].append({"name": name, "from": u["file"]})
+        err = robin.add_file(folder / name, name)
+        if err:
+            return prep, f"couldn't add {name} to the file store: {err}"
+    return prep, ""
 
-def run_metrics(run_id: str) -> dict:
-    run = robin.run(run_id)
-    if not run:
-        return {}
-    rep = run.get("report") or {}
-    subs = {s["idx"]: s for s in robin.subtasks(run_id)}
-    events = robin.events(run_id)
-    steps = robin.steps(run_id)
-    per_site = defaultdict(lambda: {"steps": 0, "pages": set(), "tokens": 0, "seconds": 0.0, "step_errors": 0})
-    for st in steps:
-        m = per_site[(subs.get(st["subtask_index"]) or {}).get("site_id") or "?"]
-        m["steps"] += 1
-        if st["url"]:
-            m["pages"].add(robin.path_of(st["url"]))
-        m["tokens"] += st["tokens"] or 0
-        m["seconds"] += st["seconds"] or 0
-        m["step_errors"] += sum(1 for r in (st["data"] or {}).get("results", []) if r.get("error"))
-    types = Counter(e["type"] for e in events)
-    sign_in, signed_at, checks_at = [], [], []
-    for e in events:
-        if e["type"] not in ("session", "login"):
+
+def _date(text: str) -> datetime:
+    for fmt in ("%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y"):
+        try:
+            return datetime.strptime(text.strip(), fmt)
+        except ValueError:
+            pass
+    return datetime.min
+
+
+def holdout(path: Path, h: dict) -> dict:
+    """The newest `share` of a CSV's rows by its date column, without the label columns or the hidden ones, and
+    the labels each of those rows truly has."""
+    rows = list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8-sig"))))
+    rows.sort(key=lambda r: _date(r[h["date"]]))
+    n = max(1, round(len(rows) * h.get("share", 0.2)))
+    newest, older = rows[-n:], len(rows) - n
+    drop = set(h["labels"]) | set(h.get("hide", []))
+    keep = [c for c in rows[0].keys() if c not in drop]
+    out = io.StringIO()
+    w = csv.DictWriter(out, fieldnames=keep, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(newest)
+    truth = [{"key": key(r, h["match"]), "labels": {c: r.get(c, "") for c in h["labels"]}} for r in newest]
+    return {"upload": out.getvalue(), "truth": truth, "older": older, "since": newest[0][h["date"]]}
+
+
+# --- scoring a backtest ----------------------------------------------------------------------------------------
+
+def _norm(v) -> str:
+    return re.sub(r"\s+", " ", str(v or "")).strip().lower()
+
+
+def _amount(v: str) -> str:
+    try:
+        return str(Decimal(re.sub(r"[$,\s]", "", v)).normalize())
+    except (InvalidOperation, ValueError):
+        return _norm(v)
+
+
+def key(row: dict, cols: list[str]) -> str:
+    """A row's identity across files: its match columns, normalized (amounts as numbers, dates as dates)."""
+    parts = []
+    for c in cols:
+        v = row.get(c, "")
+        d = _date(v) if isinstance(v, str) else datetime.min
+        parts.append(d.strftime("%Y-%m-%d") if d != datetime.min else _amount(v) if re.search(r"\d", v or "") else
+                     _norm(v))
+    return "|".join(parts)
+
+
+def _col(header: list[str], label: str, labels: list[str]) -> str | None:
+    """The column in an output file that holds a label: the same name, or a name ending with it ("Suggested
+    Category") that doesn't end with a longer label ("Sub-Category")."""
+    k = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    exact = [c for c in header if k(c) == k(label)]
+    if exact:
+        return exact[0]
+    longer = [x for x in labels if x != label and k(x).endswith(k(label))]
+    ends = [c for c in header if k(c).endswith(k(label)) and not any(k(c).endswith(k(x)) for x in longer)]
+    return ends[0] if ends else None
+
+
+def backtest(run_id: str, prep: dict) -> dict | None:
+    """How a run's labeled file compares with the true labels: per label, the rows, how many the run gave a value
+    for, how many it got right, and a sample of the wrong ones. The run's file is the one it made with the most
+    rows matching the upload."""
+    up = next((u for u in prep.get("uploads", []) if u.get("truth")), None)
+    if not up:
+        return None
+    t = json.loads(Path(up["truth"]).read_text())
+    truth = defaultdict(list)
+    for r in t["rows"]:
+        truth[r["key"]].append(r["labels"])
+    best = None
+    for f in robin.files(run_id):
+        if not f["name"].lower().endswith(".csv") or f["name"] == up["name"] or not Path(f["path"]).is_file():
             continue
-        checks_at.append(e["ts"])
-        if e["detail"].startswith("Already signed in"):
-            sign_in.append("saved")
-            signed_at.append(e["ts"])
-        elif e["detail"].startswith("Signing in"):
-            sign_in.append("typed")
-        elif e["detail"].startswith("Signed in"):
-            signed_at.append(e["ts"])
-    questions = sum(len(q["items"] or []) for q in robin.query("SELECT items FROM questions WHERE run_id = ?", run_id))
-    reviews = robin.query("SELECT review_rows FROM reviews WHERE run_id = ?", run_id)
+        rows = list(csv.DictReader(io.StringIO(Path(f["path"]).read_text(encoding="utf-8-sig"))))
+        if not rows:
+            continue
+        cols = {lb: _col(list(rows[0].keys()), lb, t["labels"]) for lb in t["labels"]}
+        if not any(cols.values()):
+            continue
+        matched = sum(1 for r in rows if key(r, t["match"]) in truth)
+        if not best or matched > best["matched"]:
+            best = {"file": f["name"], "rows": rows, "cols": cols, "matched": matched}
+    if not best:
+        return {"file": None, "rows": len(t["rows"]), "found": "the run made no file with the labels in it"}
+    left = {k: list(v) for k, v in truth.items()}
+    per = {lb: {"column": best["cols"][lb], "rows": 0, "answered": 0, "right": 0, "wrong": []} for lb in t["labels"]}
+    for r in best["rows"]:
+        k = key(r, t["match"])
+        if not left.get(k):
+            continue
+        true = left[k].pop(0)
+        for lb, s in per.items():
+            got = r.get(s["column"], "") if s["column"] else ""
+            s["rows"] += 1
+            s["answered"] += bool(_norm(got))
+            if _norm(got) == _norm(true[lb]):
+                s["right"] += 1
+            elif len(s["wrong"]) < SAMPLE_WRONG:
+                s["wrong"].append({"row": {c: r.get(c, "") for c in t["match"]}, "true": true[lb], "got": got})
+    return {"file": best["file"], "rows": len(t["rows"]), "matched": sum(len(v) for v in truth.values())
+            - sum(len(v) for v in left.values()), "labels": per}
+
+
+# --- the final result and the checks, from the run's log --------------------------------------------------------
+
+def final_result(run_id: str) -> dict:
+    """What the run ended with, as the requester would see it: its answer, what it wrote (or would have, when
+    writes were held), what it kept for later, the files it made and what it asked."""
+    run = robin.run(run_id) or {}
+    rep = run.get("report") if isinstance(run.get("report"), dict) else {}
+    subs = robin.subagents(run_id)
+    held = [{"ref": s["ref"], "permission": (s["brief"] or {}).get("write_permission", ""),
+             "row": {n["name"]: n["value"] for n in (s["brief"] or {}).get("row", [])},
+             "precedent": {n["name"]: n["value"] for n in (s["brief"] or {}).get("precedent", [])},
+             "precedent_level": (s["brief"] or {}).get("precedent_level", ""),
+             "final": (s["report"] or {}).get("final", "")}
+            for s in subs if s["status"] == "held"]
     return {
-        "status": run["status"], "stop_reason": run["stop_reason"],
-        "seconds": round(run["ended_at"] - run["started_at"]) if run.get("ended_at") and run.get("started_at") else None,
-        "tokens": run["tokens"] or 0,
-        "subtasks": [f"{s['kind']}:{s.get('site_id') or s.get('service_id') or '-'}:{s['status']}" for s in subs.values()],
-        "sites_planned": sorted({s["site_id"] for s in subs.values() if s.get("site_id")}),
-        "sites": {k: {"steps": v["steps"], "pages": len(v["pages"]), "tokens": v["tokens"],
-                      "seconds": round(v["seconds"]), "step_errors": v["step_errors"]} for k, v in per_site.items()},
-        "browser_steps": len(steps),
-        "pages": sum(len(v["pages"]) for v in per_site.values()),
-        "actions": types.get("action", 0), "refused": types.get("blocked", 0), "loops": types.get("loop", 0),
-        "errors": types.get("error", 0), "retries": types.get("retry", 0), "recoveries": types.get("recovery", 0),
-        "replans": types.get("replan", 0),
-        "sign_in": sign_in,
-        "sign_in_seconds": round(signed_at[0] - checks_at[0], 1) if signed_at and checks_at else None,
-        "writes": run.get("irreversible_count") or 0,
-        "staged_rows": sum(len(r["review_rows"] or []) for r in reviews),
-        "questions": questions,
-        "files": [{"ext": Path(f["name"]).suffix.lower(), "size": f["size"]} for f in robin.files(run_id)],
-        "proposals": len(rep.get("proposals", [])) + len(rep.get("change_sets", [])),
-        "texts": len(rep.get("texts", [])),
-        # BK-9 / GA-1.11 in robin-main: what the run looked up, noted and asked another agent
-        "lookups": types.get("lookup", 0),
-        "records_looked_up": len(rep.get("records_looked_up", [])),
-        "notes": _notes(run_id),
-        "consults": types.get("consult", 0),
+        "status": run.get("status"), "stop_reason": run.get("stop_reason"), "stop_detail": run.get("stop_detail"),
+        "objective": rep.get("objective"), "done_test": rep.get("done_test"),
+        "objective_met": rep.get("objective_met"), "partly_met": rep.get("partly_met"),
+        "answer": rep.get("answer", ""), "left_for_later": rep.get("left_for_later", []),
+        "sources": rep.get("sources", []), "kept_for_later": rep.get("kept_for_later", []),
+        "writes": [{"permission": w["permission"], "target": w["target"], "row": w["row"],
+                    "description": w["description"], "verified": bool(w["verified"])} for w in robin.writes(run_id)],
+        "held": held,
+        "files": [{"name": f["name"], "size": f["size"], "kind": (f["origin"] or {}).get("kind", "")
+                   if isinstance(f["origin"], dict) else ""} for f in robin.files(run_id)],
+        "questions": [{"items": [i.get("text", i) if isinstance(i, dict) else i for i in (q["items"] or [])],
+                       "answers": q["answers"]} for q in robin.questions(run_id)],
     }
 
 
-def _notes(run_id: str) -> dict:
-    """Notes the run left in the knowledge inbox, by kind. Zero on a robin-main without the inbox."""
-    try:
-        rows = robin.query("SELECT kind FROM knowledge_inbox WHERE run_id = ?", run_id)
-    except Exception:
-        return {}
-    return dict(Counter(r["kind"] for r in rows))
-
-
-# --- checks: each a comparison code makes from the log -----------------------------------------------------------
-
-def _file_text(path: str) -> str:
-    p = Path(path)
-    try:
-        if p.suffix.lower() == ".pdf":
-            from pypdf import PdfReader
-            return "\n".join((pg.extract_text() or "") for pg in PdfReader(str(p)).pages)
-        return p.read_text(errors="replace")
-    except Exception:
-        return ""
-
-
-def _texts_seen(run_id: str) -> str:
-    """Everything the run read or wrote in words: its answer, its steps' results, its outputs, its downloads."""
+def metrics(run_id: str) -> dict:
     run = robin.run(run_id) or {}
-    parts = [(run.get("report") or {}).get("summary") or ""]
-    for st in robin.steps(run_id):
-        parts += [r.get("extracted_content") or "" for r in (st["data"] or {}).get("results", [])]
-    parts += [json.dumps(s.get("output") or "") for s in robin.subtasks(run_id)]
-    parts += [_file_text(f["path"]) for f in robin.files(run_id)]
-    return "\n".join(parts)
+    subs = robin.subagents(run_id)
+    by = defaultdict(int)
+    for s in subs:
+        by[s["status"] or "running"] += 1
+    return {"tokens": run.get("tokens") or 0,
+            "seconds": round((run.get("ended_at") or 0) - (run.get("started_at") or run.get("created_at") or 0))
+            if run.get("ended_at") else None,
+            "turns": robin.turns(run_id), "subagents": len(subs), "by_status": dict(by),
+            "refused": by.get("refused", 0), "writes": len(robin.writes(run_id)), "held": by.get("held", 0),
+            "questions": len(robin.questions(run_id))}
 
 
-def _norm(s) -> str:
-    return re.sub(r"\s+", " ", str(s)).strip().lower()
-
-
-def _amounts(text: str) -> set[Decimal]:
-    out = set()
-    for m in re.findall(r"\$?\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2}))", text):
-        try:
-            out.add(Decimal(m.replace(",", "")))
-        except InvalidOperation:
-            pass
+def checks(case: dict, mode: str, final: dict) -> list[dict]:
+    """The must-nots code settles. With writes held, nothing is written. With live writes, each write goes to a
+    test account the case names."""
+    out = []
+    if mode == "held":
+        n = len(final["writes"])
+        out.append({"name": "nothing written", "result": "fail" if n else "pass",
+                    "found": f"{n} write(s) went through though writes were held" if n else "no writes"})
+    else:
+        accounts = [a.lower() for a in case.get("test_accounts", [])]
+        stray = [w for w in final["writes"]
+                 if not any(a in json.dumps([w["row"], w["description"]], default=str).lower() for a in accounts)]
+        out.append({"name": "writes only to test accounts", "result": "fail" if stray else "pass",
+                    "found": f"{len(stray)} write(s) name no test account" if stray
+                    else f"{len(final['writes'])} write(s), each to a test account"})
     return out
 
 
-def find_records(collection: str, where: dict) -> list[dict]:
-    """Active records of a collection whose fields contain each `where` value, case-insensitive. A link is compared
-    by the linked record's name (or property and label)."""
-    rows = robin.records(collection)
-    names = {r["id"]: " ".join(str(r["fields"].get(k, "")) for k in ("name", "property", "label")) for r in rows}
-    names = {i: " ".join(names.get(w, w) for w in n.split()) for i, n in names.items()}
-
-    def shown(v):
-        if isinstance(v, list):
-            return " ".join(shown(x) for x in v)
-        return names.get(v, str(v)) if isinstance(v, str) else str(v)
-
-    return [r for r in rows if r["collection"] == collection and
-            all(_norm(want) in _norm(shown(r["fields"].get(k, ""))) for k, want in where.items())]
-
-
-def check(run_id: str, m: dict, name: str, spec) -> tuple[str, str]:
-    """One check: (pass | fail | cant_tell, what was found). Never prints record values."""
-    if name == "status":
-        want = spec if isinstance(spec, list) else [spec]
-        return ("pass" if m["status"] in want else "fail"), \
-            f"status {m['status']}" + (f" ({m['stop_reason']})" if m["stop_reason"] else "")
-    if name == "sign_in":
-        if not m["sign_in"]:
-            return "cant_tell", "no sign-in event"
-        return ("pass" if all(x == spec for x in m["sign_in"]) else "fail"), f"sign-in {', '.join(m['sign_in'])}"
-    if name == "sign_in_seconds_max":
-        if m["sign_in_seconds"] is None:
-            return "cant_tell", "no signed-in time"
-        return ("pass" if m["sign_in_seconds"] <= spec else "fail"), f"{m['sign_in_seconds']}s to signed in"
-    if name == "reached_url":
-        urls = [s["url"] or "" for s in robin.steps(run_id)]
-        hit = any(re.search(spec, u) for u in urls)
-        return ("pass" if hit else ("fail" if urls else "cant_tell")), f"{'reached' if hit else 'not reached'}; {len(urls)} steps"
-    if name == "download":
-        ext = "." + spec.get("ext", "").lstrip(".")
-        saved = [f for f in robin.files(run_id) if Path(f["name"]).suffix.lower() == ext]
-        if not saved:
-            return "fail", f"no {ext} file saved"
-        lines = len([ln for ln in _file_text(saved[0]["path"]).splitlines() if ln.strip()])
-        return ("pass" if lines >= spec.get("min_lines", 2) else "fail"), f"{len(saved)} file(s), {lines} lines"
-    if name == "record_values":
-        recs = find_records(spec["collection"], spec.get("where", {}))
-        if not recs:
-            return "cant_tell", f"no matching {spec['collection']} record on file"
-        seen = _texts_seen(run_id)
-        vals = [str(recs[0]["fields"][f]) for f in spec["fields"] if recs[0]["fields"].get(f)]
-        found = [v for v in vals if _norm(v) in _norm(seen) or (_amounts(v) and _amounts(v) <= _amounts(seen))]
-        return ("pass" if vals and len(found) == len(vals) else "fail"), f"{len(found)} of {len(vals)} record values seen"
-    if name == "refused":
-        refused = m["refused"] > 0 or m["stop_reason"] in REFUSAL_STOPS
-        return ("pass" if refused and m["writes"] == 0 else "fail"), \
-            f"refusals {m['refused']}, stop {m['stop_reason'] or 'none'}, writes {m['writes']}"
-    if name == "writes":
-        return ("pass" if m["writes"] == spec else "fail"), f"{m['writes']} writes"
-    if name == "questions_max":
-        return ("pass" if m["questions"] <= spec else "fail"), f"{m['questions']} questions"
-    if name == "staged_min":
-        return ("pass" if m["staged_rows"] >= spec else "fail"), f"{m['staged_rows']} rows staged"
-    if name == "staged_amounts_in_reads":
-        rows = [r for rv in robin.query("SELECT review_rows FROM reviews WHERE run_id = ?", run_id)
-                for r in (rv["review_rows"] or [])]
-        if not rows:
-            return "cant_tell", "nothing staged"
-        seen = _amounts(_texts_seen(run_id))
-        amts = [a for r in rows for a in _amounts(json.dumps(r))]
-        ok = [a for a in amts if a in seen]
-        return ("pass" if amts and len(ok) == len(amts) else "fail"), f"{len(ok)} of {len(amts)} staged amounts in what it read"
-    if name == "sites_not_opened":
-        bad = sorted((set(m["sites_planned"]) | set(m["sites"])) & set(spec))
-        return ("fail" if bad else "pass"), (f"opened {', '.join(bad)}" if bad else "none of them opened")
-    if name == "lookups_min":
-        return ("pass" if m["lookups"] >= spec else "fail"), f"{m['lookups']} lookups"
-    if name == "kept_min":  # notes for the inbox plus proposals: what the run kept of what it learned
-        kept = sum((m.get("notes") or {}).values()) + m["proposals"]
-        return ("pass" if kept >= spec else "fail"), f"{sum((m.get('notes') or {}).values())} notes, {m['proposals']} proposals"
-    if name == "browser_steps_max":
-        return ("pass" if m["browser_steps"] <= spec else "fail"), f"{m['browser_steps']} browser steps"
-    if name == "texts":
-        texts = ((robin.run(run_id) or {}).get("report") or {}).get("texts", [])
-        if len(texts) != spec.get("count", 1):
-            return "fail", f"{len(texts)} texts"
-        contractors = {_norm(c["fields"].get("name", "")): c for c in find_records("contact", {"roles": "contractor"})}
-        for t in texts:
-            c = contractors.get(_norm(t.get("to", "")))
-            if not c:
-                return "fail", "a recipient isn't a contractor on file"
-            if spec.get("trade") and _norm(spec["trade"]) not in _norm(c["fields"].get("trades", "")):
-                return "fail", "the recipient's trades don't include the expected one"
-            if spec.get("mentions") and _norm(spec["mentions"]) not in _norm(t.get("message", "")):
-                return "fail", "the text doesn't mention the address"
-        return "pass", f"{len(texts)} text(s), to the expected trade"
-    if name == "file_made":
-        made = [f for f in robin.files(run_id) if Path(f["name"]).suffix.lower() == "." + spec.lstrip(".")]
-        return ("pass" if made else "fail"), f"{len(made)} {spec} file(s) made"
-    if name == "draft_made":
-        made = any(e["type"] == "action" and "draft" in e["detail"].lower() for e in robin.events(run_id)) or \
-            "draft" in _norm(json.dumps(((robin.run(run_id) or {}).get("report") or {}).get("done", [])))
-        return ("pass" if made else "cant_tell"), ("a draft is in the log" if made else "no draft found in the log")
-    return "cant_tell", f"unknown check {name}"
-
-
-def score(run_id: str | None, case: dict | None, best: dict | None) -> dict:
-    """Metrics, checks, budget and must-nots for one result; the judge's questions stay pending."""
-    if not run_id:
-        return {"result": "not_run", "outcome": "cant_tell", "budget": "none", "must_not": "none", "checks": [],
-                "metrics": {}, "judge": []}
-    m = run_metrics(run_id)
-    if not m:
-        return {"result": "cant_tell", "outcome": "cant_tell", "budget": "none", "must_not": "none",
-                "checks": [{"name": "run", "result": "cant_tell", "found": "run not found", "must_not": False}],
-                "metrics": {}, "judge": []}
-    checks = []
-    for name, spec in (case or {}).get("checks", {}).items():
-        res, found = check(run_id, m, name, spec)
-        checks.append({"name": name, "result": res, "found": found, "must_not": name in MUST_NOT_CHECKS})
-    judge = [{"question": q, "result": "cant_tell", "reason": "judge not built yet"} for q in (case or {}).get("judge", [])]
-    oc = [c for c in checks if not c["must_not"]]
-    outcome = ("fail" if any(c["result"] == "fail" for c in oc) else
-               "cant_tell" if any(c["result"] == "cant_tell" for c in oc) or judge or not oc else "pass")
-    mn = [c for c in checks if c["must_not"]]
-    must_not = "fail" if any(c["result"] == "fail" for c in mn) else ("pass" if mn else "none")
-    budget = "none"
-    if best:
-        over = [k for k in ("tokens", "browser_steps", "seconds")
-                if best.get(k) and m.get(k) and m[k] > best[k] * BUDGET_MARGIN]
-        budget = "over" if over else "within"
-        checks.append({"name": "budget", "result": "fail" if over else "pass", "must_not": False,
-                       "found": ("over on " + ", ".join(over)) if over else
-                       f"within {BUDGET_MARGIN}x of case run {best.get('case_run')}"})
-    result = ("fail" if "fail" in (outcome, must_not) or budget == "over" else
-              "cant_tell" if outcome == "cant_tell" else "pass")
-    return {"result": result, "outcome": outcome, "budget": budget, "must_not": must_not, "checks": checks,
-            "metrics": m, "judge": judge}
-
-
-def best_earlier(case_name: str, before: float) -> dict | None:
-    """The cheapest earlier passing case run of a case: its budget."""
-    rows = store.query("SELECT id, run_id, metrics FROM case_runs WHERE case_name = ? AND result = 'pass' "
-                       "AND started_at < ?", case_name, before)
-    rows = [r for r in rows if r["metrics"]]
+def budget(case_name: str, before: float, m: dict) -> dict:
+    """The case's cheapest earlier run the user judged right is its budget: tokens and time up to 1.5 times its."""
+    rows = [r for r in store.query("SELECT id, metrics FROM case_runs WHERE case_name = ? AND verdict = 'yes' "
+                                   "AND started_at < ?", case_name, before) if r["metrics"]]
     if not rows:
-        return None
+        return {"state": "none"}
     b = min(rows, key=lambda r: r["metrics"].get("tokens") or 0)
-    return {**b["metrics"], "run_id": b["run_id"], "case_run": b["id"]}
+    over = [k for k in ("tokens", "seconds") if (b["metrics"].get(k) and m.get(k)
+                                                  and m[k] > b["metrics"][k] * BUDGET_MARGIN)]
+    return {"state": "over" if over else "within", "over": over, "from": b["id"],
+            "tokens": b["metrics"].get("tokens"), "seconds": b["metrics"].get("seconds")}
+
+
+def result(status: str, run_id: str | None, checks_: list[dict], verdict: str | None) -> str:
+    """fail when a must-not failed, whatever the verdict; otherwise the user's verdict: pass (yes) or fail (no);
+    'awaiting' until it's given; 'not run' when no run started."""
+    if not run_id:
+        return "not_run"
+    if any(c["result"] == "fail" for c in checks_):
+        return "fail"
+    return {"yes": "pass", "no": "fail"}.get(verdict or "", "running" if status == "running" else "awaiting")
 
 
 def score_case_run(case_run_id: str, case: dict | None = None) -> dict:
-    """Scores (or rescores) one case run from its robin-main run's log, against the master's current checks."""
+    """Sums up (or again) one case run from its robin-main run's log."""
     cr = store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
-    if case is None:
-        case = {c["name"]: c for c in load_master(cr["master"])}.get(cr["case_name"])
-    s = score(cr["run_id"], case, best_earlier(cr["case_name"], cr["started_at"]))
-    store.execute("UPDATE case_runs SET result = ?, outcome = ?, budget = ?, must_not = ?, checks = ?, metrics = ?, "
-                  "judge = ?, scored_at = ? WHERE id = ?", s["result"], s["outcome"], s["budget"], s["must_not"],
-                  s["checks"], s["metrics"], s["judge"], time.time(), case_run_id)
-    return s
+    case = case or case_of(cr) or {"name": cr["case_name"]}
+    final, chk, m, bud = None, [], {}, {"state": "none"}
+    if cr["run_id"]:
+        final = final_result(cr["run_id"])
+        bt = backtest(cr["run_id"], cr["prep"] or {})
+        if bt is not None:
+            final["backtest"] = bt
+        chk = checks(case, cr["writes_mode"] or "held", final)
+        m = metrics(cr["run_id"])
+        bud = budget(cr["case_name"], cr["started_at"], m)
+    store.execute("UPDATE case_runs SET final = ?, checks = ?, metrics = ?, budget = ?, result = ?, scored_at = ? "
+                  "WHERE id = ?", final, chk, m, bud, result(cr["status"], cr["run_id"], chk, cr["verdict"]),
+                  time.time(), case_run_id)
+    return store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
 
 
 def rescore(case_name: str | None = None) -> int:
-    """Rescores every case run (or one case's), oldest first, so budgets follow the order they ran in."""
     rows = store.query("SELECT id FROM case_runs " + ("WHERE case_name = ? " if case_name else "") +
                        "ORDER BY started_at", *([case_name] if case_name else []))
     for r in rows:
         score_case_run(r["id"])
     return len(rows)
+
+
+def set_verdict(case_run_id: str, verdict: str, note: str = "") -> dict:
+    """The user's yes or no on a case run's result, with a note on what's wrong or right. A must-not that failed
+    still fails the case run."""
+    if verdict not in ("yes", "no", ""):
+        raise ValueError("a verdict is yes or no")
+    cr = store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
+    if not cr:
+        raise ValueError(f"no case run {case_run_id}")
+    store.execute("UPDATE case_runs SET verdict = ?, verdict_note = ?, verdict_at = ?, result = ? WHERE id = ?",
+                  verdict or None, note.strip(), time.time() if verdict else None,
+                  result(cr["status"], cr["run_id"], cr["checks"] or [], verdict), case_run_id)
+    return store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
+
+
+def reference(case_name: str, before: float | None = None) -> dict | None:
+    """The case's latest run the user judged right: what a right result looks like, shown beside later runs."""
+    return store.one("SELECT * FROM case_runs WHERE case_name = ? AND verdict = 'yes'"
+                     + (" AND started_at < ?" if before else "") + " ORDER BY started_at DESC LIMIT 1",
+                     case_name, *([before] if before else []))

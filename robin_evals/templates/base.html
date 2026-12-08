@@ -2,15 +2,24 @@
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Robin evals{% endblock %}</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:0;color:#222}
+body{font-family:system-ui,sans-serif;margin:0;color:#222;line-height:1.4}
 nav{background:#f3f3f3;padding:.6em 1em;border-bottom:1px solid #ddd} nav a{margin-right:1em}
-main{padding:1em 1.5em}
+main{padding:1em 1.5em;max-width:1200px}
+h1{font-size:1.4em} h2{font-size:1.15em;margin-top:1.6em;border-bottom:1px solid #eee;padding-bottom:.2em} h3{font-size:1em}
 table{border-collapse:collapse;margin:.5em 0} td,th{border:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}
-.muted{color:#777} .badge{padding:1px 6px;border-radius:3px;background:#eee}
-.r-pass,.r-within{background:#dff3df} .r-fail,.r-over{background:#fde2e2} .r-cant_tell{background:#fff4cc}
-.r-not_run,.r-not_scored,.r-none{background:#f0f0f0;color:#777}
+.muted{color:#777} .badge{padding:1px 7px;border-radius:3px;background:#eee;font-size:.9em;white-space:nowrap}
+.r-pass,.r-within,.r-yes{background:#dff3df} .r-fail,.r-over,.r-no{background:#fde2e2}
+.r-awaiting{background:#fff4cc} .r-running{background:#e3eefc} .r-not_run,.r-none{background:#f0f0f0;color:#777}
 .num{text-align:right;font-variant-numeric:tabular-nums} td small{color:#666}
-td.cell{text-align:center;white-space:nowrap} td.cell a{text-decoration:none;color:inherit;display:block}
+.chips a{display:inline-block;width:1.4em;height:1.4em;margin-right:2px;border-radius:3px;text-align:center;text-decoration:none;color:#333;font-size:.8em;line-height:1.4em}
+.answer{white-space:pre-wrap;background:#fafafa;border:1px solid #e5e5e5;padding:.6em .8em;border-radius:4px}
+.verdict{border:2px solid #ccc;border-radius:6px;padding:.8em 1em;margin:1em 0;background:#fcfcfc}
+.verdict button{font-size:1em;padding:.4em 1.4em;margin-right:.6em;border-radius:4px;border:1px solid #999;cursor:pointer}
+.verdict button.yes{background:#dff3df} .verdict button.no{background:#fde2e2}
+.verdict textarea{width:100%;max-width:800px;height:4em;font:inherit;margin:.4em 0}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:1.5em} @media (max-width:900px){.cols{grid-template-columns:1fr}}
+code{font-size:.92em} details{margin:.4em 0} summary{cursor:pointer}
+ul.tight{margin:.3em 0;padding-left:1.3em}
 </style></head><body>
-<nav><a href="/">Robin evals</a><a href="{{ robin_url }}/runs" class="muted">robin-main runs ↗</a></nav>
+<nav><a href="/"><b>Robin evals</b></a><a href="{{ robin_url }}/runs" class="muted">robin-main runs ↗</a></nav>
 <main>{% block body %}{% endblock %}</main></body></html>

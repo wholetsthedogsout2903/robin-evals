@@ -1,4 +1,0 @@
-# Every case in the master. Before a release.
-master: property_management
-description: every case
-all: true

@@ -1,0 +1,4 @@
+# Every workflow case. Run after a change to robin-main; then give your verdicts on the dashboard.
+master: property_management
+description: every workflow, each one real job end to end
+all: true

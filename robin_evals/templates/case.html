@@ -1,18 +1,11 @@
 {% extends "base.html" %}{% block title %}{{ name }}{% endblock %}{% block body %}
 <p><a href="/">← Robin evals</a></p>
 <h1>{{ name }}</h1>
-<table>
-<tr><th>Skill</th><td>{{ case.skill or '' }}</td></tr>
-<tr><th>Site</th><td>{{ case.site or '' }}</td></tr>
-<tr><th>Agent</th><td>{{ case.agent or 'the first agent' }}</td></tr>
-<tr><th>Prompt</th><td>{{ case.prompt or '' }}</td></tr>
-<tr><th>Checks</th><td>{% for k, v in (case.checks or {}).items() %}<code>{{ k }}</code>: {{ v }}<br>{% endfor %}</td></tr>
-{% if case.judge %}<tr><th>Judge</th><td>{% for q in case.judge %}{{ q }}<br>{% endfor %}</td></tr>{% endif %}
-{% if case.needs %}<tr><th>Not runnable yet</th><td>{{ case.needs }}</td></tr>{% endif %}
-</table>
-<p class="muted">Run it alone: <code>uv run robin-evals run {{ name }}</code></p>
-<h2>Case runs</h2>
-<p><span class="badge r-pass">{{ counts.pass }} pass</span> <span class="badge r-fail">{{ counts.fail }} fail</span>
-<span class="badge r-cant_tell">{{ counts.cant_tell }} ?</span> <span class="badge r-not_run">{{ counts.not_run }} not run</span></p>
-{% if rows %}{% with show_case=False %}{% include "_rows.html" %}{% endwith %}{% else %}<p class="muted">Never run.</p>{% endif %}
+{% if case %}<p><b>Prompt:</b> {{ case.prompt }}</p>
+<p>Writes: <b>{{ mode }}</b>{% if mode == 'live' %} (only to {{ case.test_accounts|join(', ') }}){% else %}: act subagents stop at the final submit{% endif %}</p>
+{% if case.uploads %}<p>Uploads: {% for u in case.uploads %}<code>{{ u.name }}</code>{% if u.holdout %}: the newest {{ ((u.holdout.share or 0.2) * 100)|round|int }}% of the latest {{ u.holdout['from'].site }} export, without {{ u.holdout.labels|join(', ') }}; scored against their true values{% endif %} {% endfor %}</p>{% endif %}
+{% if case.expect %}<p><b>A right result:</b> {{ case.expect }}</p>{% endif %}
+{% if case.why %}<p class="muted">{{ case.why }}</p>{% endif %}{% endif %}
+<p>{{ counts.pass }} pass · {{ counts.fail }} fail · {{ counts.awaiting }} awaiting your verdict</p>
+{% with rows=rows %}{% include "_rows.html" %}{% endwith %}
 {% endblock %}

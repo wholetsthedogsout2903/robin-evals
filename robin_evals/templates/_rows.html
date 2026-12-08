@@ -1,18 +1,16 @@
-{# A table of case runs. Needs: rows; optional before (case name -> earlier case run); show_case. #}
-<table><tr><th>Case run</th>{% if show_case %}<th>Case</th>{% endif %}<th>Started</th><th>Result</th><th>Outcome</th><th>Must-nots</th><th>Budget</th>
-<th class="num">Steps</th><th class="num">Pages</th><th class="num">Tokens</th><th class="num">Seconds</th><th class="num">Questions</th><th>robin-main run</th></tr>
-{% for r in rows %}{% set m = r.metrics or {} %}{% set b = (before or {}).get(r.case_name) %}{% set bm = (b.metrics if b else None) or {} %}
+{# A table of case runs. Needs: rows; optional show_case. #}
+<table><tr><th>Case run</th>{% if show_case %}<th>Case</th>{% endif %}<th>Started</th><th>Result</th><th>Your note</th>
+<th class="num">Tokens</th><th class="num">Minutes</th><th class="num">Subagents</th><th class="num">Questions</th><th>Writes</th><th>robin-main run</th></tr>
+{% for r in rows %}{% set m = r.metrics or {} %}
 <tr><td><a href="/case-runs/{{ r.id }}">{{ r.id }}</a></td>
-{% if show_case %}<td><a href="/cases/{{ r.case_name }}">{{ r.case_name }}</a><br><small>{{ r.skill }} · {{ r.site }}</small></td>{% endif %}
+{% if show_case %}<td><a href="/cases/{{ r.case_name }}">{{ r.case_name }}</a></td>{% endif %}
 <td>{{ r.started_at|dt }}{% if r.label %}<br><small>{{ r.label }}</small>{% endif %}</td>
-<td class="r-{{ r.result or 'not_run' }}">{{ (r.result or 'not run')|replace('_', ' ') }}{% if b and b.result and b.result != r.result %}<br><small>was {{ b.result|replace('_', ' ') }}</small>{% endif %}</td>
-<td class="r-{{ r.outcome or 'none' }}">{{ (r.outcome or '')|replace('_', ' ') }}</td>
-<td class="r-{{ r.must_not or 'none' }}">{{ r.must_not or '' }}</td>
-<td class="r-{{ r.budget or 'none' }}">{{ r.budget or '' }}</td>
-<td class="num">{{ m.get('browser_steps', '') }}{% if bm.get('browser_steps') is not none and m.get('browser_steps') is not none %}<br><small>{{ '%+d'|format(m.browser_steps - bm.browser_steps) }}</small>{% endif %}</td>
-<td class="num">{{ m.get('pages', '') }}</td>
-<td class="num">{{ '{:,}'.format(m.tokens) if m.get('tokens') is not none else '' }}{% if bm.get('tokens') and m.get('tokens') %}<br><small>{{ '%+d'|format(((m.tokens - bm.tokens) * 100 / bm.tokens)|round|int) }}%</small>{% endif %}</td>
-<td class="num">{{ m.get('seconds', '') if m.get('seconds') is not none else '' }}</td>
+<td class="r-{{ r.result or 'not_run' }}">{{ (r.result or 'not run')|replace('_', ' ') }}{% if (r.budget or {}).get('state') == 'over' %}<br><small>over budget</small>{% endif %}</td>
+<td><small>{{ r.verdict_note or '' }}</small></td>
+<td class="num">{{ m.get('tokens')|num }}</td>
+<td class="num">{{ (m.seconds / 60)|round(1) if m.get('seconds') else '' }}</td>
+<td class="num">{{ m.get('subagents', '') }}</td>
 <td class="num">{{ m.get('questions', '') }}</td>
-<td>{% if r.run_id %}<a href="{{ robin_url }}/runs/{{ r.run_id }}">{{ r.run_id }}</a><br><small>{{ (m.get('status') or '')|replace('_', ' ') }}{% if m.get('stop_reason') %}: {{ m.stop_reason|replace('_', ' ') }}{% endif %}</small>{% else %}<small>not run</small>{% endif %}</td></tr>
+<td>{{ r.writes_mode or '' }}{% if m %}: {{ m.get('writes', 0) }} written, {{ m.get('held', 0) }} held{% endif %}</td>
+<td>{% if r.run_id %}<a href="{{ robin_url }}/runs/{{ r.run_id }}">{{ r.run_id }}</a><br><small>{{ ((r.final or {}).get('status') or r.status or '')|replace('_', ' ') }}</small>{% else %}<small>{{ r.status }}</small>{% endif %}</td></tr>
 {% endfor %}</table>

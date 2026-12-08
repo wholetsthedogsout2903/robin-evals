@@ -1,4 +1,0 @@
-# One run per workflow, to catch what goes wrong between steps.
-master: property_management
-description: one run per workflow
-skills: [end to end]
