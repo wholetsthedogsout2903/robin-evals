@@ -1,39 +1,51 @@
 {# The final result of one case run. Needs: f (its final result), cr. #}
+{% macro fields(d) %}{% if d is mapping %}<dl class="kv">{% for k, v in d.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% elif d %}<div>{{ d }}</div>{% endif %}{% endmacro %}
 {% if not f %}<p class="muted">No run: {{ cr.cli_tail or cr.status }}</p>{% else %}
-<p><span class="badge r-{{ 'pass' if f.objective_met else 'awaiting' if f.partly_met else 'fail' }}">{{ 'objective met' if f.objective_met else 'objective partly met' if f.partly_met else 'objective not met' }}</span>
-<span class="badge">{{ (f.status or '')|replace('_', ' ') }}{% if f.stop_reason %}: {{ f.stop_reason|replace('_', ' ') }}{% endif %}</span></p>
-{% if f.objective %}<p><b>Objective:</b> {{ f.objective }}<br><b>Test for done:</b> {{ f.done_test }}</p>{% endif %}
+<div class="row">
+  <span class="pill big r-{{ 'pass' if f.objective_met else 'awaiting' if f.partly_met else 'fail' }}">{{ 'Objective met' if f.objective_met else 'Objective partly met' if f.partly_met else 'Objective not met' }}</span>
+  <span class="pill">{{ (f.status or '')|replace('_', ' ') }}{% if f.stop_reason %}: {{ f.stop_reason|replace('_', ' ') }}{% endif %}</span>
+</div>
+{% if f.objective %}<dl class="kv" style="margin-top:12px"><dt>Objective</dt><dd>{{ f.objective }}</dd><dt>Test for done</dt><dd>{{ f.done_test }}</dd></dl>{% endif %}
+
 <h3>Answer</h3><div class="answer">{{ f.answer or f.stop_detail or '(none)' }}</div>
 {% if f.left_for_later %}<h3>Left for later</h3><ul class="tight">{% for x in f.left_for_later %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
 
 {% if f.backtest %}{% set bt = f.backtest %}<h3>Backtest: labels against the true ones</h3>
-{% if not bt.file %}<p class="r-fail">{{ bt.found }} ({{ bt.rows }} rows uploaded)</p>{% else %}
-<p>The run's file <code>{{ bt.file }}</code>: {{ bt.matched }} of {{ bt.rows }} uploaded rows found in it.</p>
-<table><tr><th>Label</th><th>Its column</th><th class="num">Rows</th><th class="num">Given a value</th><th class="num">Right</th><th class="num">Right of those given</th></tr>
-{% for lb, s in bt.labels.items() %}<tr><td>{{ lb }}</td><td>{{ s.column or '(none)' }}</td><td class="num">{{ s.rows }}</td>
-<td class="num">{{ s.answered }} ({{ s.answered|pct(s.rows) }})</td><td class="num"><b>{{ s.right }} ({{ s.right|pct(s.rows) }})</b></td>
-<td class="num">{{ s.right|pct(s.answered) }}</td></tr>{% endfor %}</table>
+{% if not bt.file %}<div class="warn">{{ bt.found }} ({{ bt.rows }} rows uploaded)</div>{% else %}
+<p class="small muted">The run's file <code>{{ bt.file }}</code>: {{ bt.matched }} of {{ bt.rows }} uploaded rows found in it.</p>
+<div class="tiles">{% for lb, s in bt.labels.items() %}<div class="tile">
+  <div class="label">{{ lb }}</div>
+  <span class="number">{{ s.right|pct(s.rows) }}</span>
+  <div class="meta">{{ s.right }} of {{ s.rows }} right · {{ s.answered|pct(s.rows) }} given a value · {{ s.right|pct(s.answered) }} right of those</div>
+  <div class="meta">column: {{ s.column or '(none)' }}</div>
+</div>{% endfor %}</div>
 {% for lb, s in bt.labels.items() %}{% if s.wrong %}<details><summary>{{ lb }}: wrong rows (first {{ s.wrong|length }})</summary>
-<table><tr>{% for c in s.wrong[0].row.keys() %}<th>{{ c }}</th>{% endfor %}<th>True</th><th>The run's</th></tr>
-{% for w in s.wrong %}<tr>{% for v in w.row.values() %}<td>{{ v }}</td>{% endfor %}<td>{{ w.true }}</td><td>{{ w.got or '(blank)' }}</td></tr>{% endfor %}</table></details>{% endif %}{% endfor %}
+<div class="table-wrap"><table><thead><tr>{% for c in s.wrong[0].row.keys() %}<th>{{ c }}</th>{% endfor %}<th>True</th><th>The run's</th></tr></thead><tbody>
+{% for w in s.wrong %}<tr>{% for v in w.row.values() %}<td>{{ v }}</td>{% endfor %}<td>{{ w.true }}</td><td class="r-fail">{{ w.got or '(blank)' }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}{% endfor %}
 {% endif %}{% endif %}
 
-{% if f.writes %}<h3>Written ({{ f.writes|length }})</h3>
-<table><tr><th>Permission</th><th>Row</th><th>Verified</th><th>What the page showed</th></tr>
-{% for w in f.writes %}<tr><td>{{ w.permission }}<br><small>{{ w.target }}</small></td>
-<td>{% if w.row is mapping %}{% for k, v in w.row.items() %}<b>{{ k }}</b>: {{ v }}<br>{% endfor %}{% else %}{{ w.row }}{% endif %}</td>
-<td class="r-{{ 'pass' if w.verified else 'fail' }}">{{ 'yes' if w.verified else 'no' }}</td><td><small>{{ w.description }}</small></td></tr>{% endfor %}</table>{% endif %}
+{% if f.writes %}<h3>Written ({{ f.writes|length }})</h3><div class="writes">
+{% for w in f.writes %}<div class="write">
+  <div class="head"><span class="pill solid">{{ w.permission }}</span><span class="pill r-{{ 'pass' if w.verified else 'fail' }}">{{ 'verified' if w.verified else 'not verified' }}</span><small class="muted">{{ w.target }}</small></div>
+  {{ fields(w.row) }}
+  {% if w.description %}<div class="stopped">What the page showed: {{ w.description }}</div>{% endif %}
+</div>{% endfor %}</div>{% endif %}
 
-{% if f.held %}<h3>Would have written: held at the final submit ({{ f.held|length }})</h3>
-<table><tr><th>Subagent</th><th>Permission</th><th>Row</th><th>Following the past item{% if f.held[0].precedent_level is defined %} (where found){% endif %}</th><th>Where it stopped</th></tr>
-{% for h in f.held %}<tr><td>{{ h.ref }}</td><td>{{ h.permission }}</td>
-<td>{% for k, v in h.row.items() %}<b>{{ k }}</b>: {{ v }}<br>{% endfor %}</td>
-<td>{% if h.precedent_level %}<small>{{ h.precedent_level }}</small><br>{% endif %}{% for k, v in (h.precedent or {}).items() %}<b>{{ k }}</b>: {{ v }}<br>{% endfor %}</td>
-<td><small>{{ h.final }}</small></td></tr>{% endfor %}</table>{% endif %}
-{% if not f.writes and not f.held %}<p class="muted">Nothing written or held for writing.</p>{% endif %}
+{% if f.held %}<h3>Would have written: held at the final submit ({{ f.held|length }})</h3><div class="writes">
+{% for h in f.held %}<div class="write">
+  <div class="head"><span class="pill solid">{{ h.permission }}</span><span class="muted small">subagent {{ h.ref }}</span></div>
+  <div class="two">
+    <div><h4>Would write</h4>{{ fields(h.row) }}</div>
+    <div><h4>Following the past item{% if h.precedent_level %} <span class="pill" style="text-transform:none;letter-spacing:0">{{ h.precedent_level }}</span>{% endif %}</h4>
+      {% if h.precedent %}{{ fields(h.precedent) }}{% else %}<div class="muted small">{{ 'none named' }}</div>{% endif %}</div>
+  </div>
+  {% if h.final %}<div class="stopped">Where it stopped: {{ h.final }}</div>{% endif %}
+</div>{% endfor %}</div>{% endif %}
+{% if not f.writes and not f.held %}<p class="muted small" style="margin-top:20px">Nothing written or held for writing.</p>{% endif %}
 
 {% if f.kept_for_later %}<h3>Kept for later runs ({{ f.kept_for_later|length }})</h3><ul class="tight">{% for x in f.kept_for_later %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
-{% if f.questions %}<h3>Questions asked</h3>{% for q in f.questions %}<ul class="tight">{% for i in q['items'] %}<li>{{ i }}</li>{% endfor %}</ul>{% if q.answers %}<p><small>Answered: {{ q.answers }}</small></p>{% else %}<p><small>Not answered: the run waits.</small></p>{% endif %}{% endfor %}{% endif %}
-{% if f.files %}<h3>Files it saved or made</h3><ul class="tight">{% for x in f.files %}<li><code>{{ x.name }}</code> <small>{{ x.kind }} · {{ x.size|num }} bytes</small></li>{% endfor %}</ul>{% endif %}
+{% if f.questions %}<h3>Questions asked</h3>{% for q in f.questions %}<div class="card"><ul class="tight">{% for i in q['items'] %}<li>{{ i }}</li>{% endfor %}</ul>
+{% if q.answers %}<div class="muted small">Answered: {{ q.answers }}</div>{% else %}<div class="small" style="color:var(--wait-fg)">Not answered: the run waits.</div>{% endif %}</div>{% endfor %}{% endif %}
+{% if f.files %}<h3>Files it saved or made</h3><ul class="tight">{% for x in f.files %}<li><code>{{ x.name }}</code> <small class="muted">{{ x.kind }} · {{ x.size|num }} bytes</small></li>{% endfor %}</ul>{% endif %}
 {% if f.sources %}<details><summary>Sources ({{ f.sources|length }})</summary><ul class="tight">{% for x in f.sources %}<li>{{ x }}</li>{% endfor %}</ul></details>{% endif %}
 {% endif %}

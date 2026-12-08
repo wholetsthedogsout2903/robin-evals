@@ -1,37 +1,61 @@
 {% extends "base.html" %}{% block title %}{{ cr.case_name }} · {{ cr.id }}{% endblock %}{% block body %}
 {% set m = cr.metrics or {} %}{% set b = cr.budget or {} %}
-<p><a href="/">← Robin evals</a> · <a href="/cases/{{ cr.case_name }}">{{ cr.case_name }}</a>{% if cr.suite_run_id %} · suite run <a href="/suite-runs/{{ cr.suite_run_id }}">{{ cr.suite_run_id }}</a>{% endif %}</p>
-<h1>{{ cr.case_name }} <span class="muted">· {{ cr.id }}</span> <span class="badge r-{{ cr.result or 'not_run' }}">{{ (cr.result or 'not run')|replace('_', ' ') }}</span></h1>
-<p><b>Prompt:</b> {{ cr.prompt }}</p>
-<p class="muted">Started {{ cr.started_at|dt }}{% if cr.label %} · {{ cr.label }}{% endif %} · writes {{ cr.writes_mode }}
-· robin-main <code>{{ cr.robin_commit }}</code>{% if cr.run_id %} · run <a href="{{ robin_url }}/runs/{{ cr.run_id }}">{{ cr.run_id }}</a>{% endif %}
-{% for u in (cr.prep or {}).get('uploads', []) %} · uploaded <code>{{ u.name }}</code>{% if u.rows %} ({{ u.rows }} rows, newest since {{ u.since }}, from {{ u.from }}){% endif %}{% endfor %}</p>
+<p class="crumbs"><a href="/">Cases</a> / <a href="/cases/{{ cr.case_name }}">{{ cr.case_name }}</a>{% if cr.suite_run_id %} / <a href="/suite-runs/{{ cr.suite_run_id }}">suite run {{ cr.suite_run_id }}</a>{% endif %} / {{ cr.id }}</p>
 
-{% if case.expect %}<p><b>What you said a right result is:</b> {{ case.expect }}</p>{% endif %}
+<div class="page">
+<div>
+  <p class="eyebrow">{{ cr.case_name }} · case run {{ cr.id }}</p>
+  <h1>“{{ cr.prompt }}”</h1>
+  <p class="muted small">Started {{ cr.started_at|dt }}{% if cr.label %} · {{ cr.label }}{% endif %} · writes {{ cr.writes_mode }}
+  · robin-main <code>{{ cr.robin_commit }}</code>{% if cr.run_id %} · run <a href="{{ robin_url }}/runs/{{ cr.run_id }}">{{ cr.run_id }} ↗</a>{% endif %}
+  {% for u in (cr.prep or {}).get('uploads', []) %} · uploaded <code>{{ u.name }}</code>{% if u.rows %} ({{ u.rows }} rows, newest since {{ u.since }}, from {{ u.from }}){% endif %}{% endfor %}</p>
+  {% if case.expect %}<div class="callout"><h3 style="margin-top:0">What you said a right result is</h3>{{ case.expect }}</div>{% endif %}
 
-<form class="verdict" method="post" action="/case-runs/{{ cr.id }}/verdict">
-<b>Is this result right?</b>{% if cr.verdict %} You said <span class="badge r-{{ cr.verdict }}">{{ cr.verdict }}</span> on {{ cr.verdict_at|dt }}.{% endif %}
-{% for c in cr.checks or [] %}{% if c.result == 'fail' %}<p class="r-fail">Must-not failed: {{ c.name }}: {{ c.found }}. The case run fails whatever you say.</p>{% endif %}{% endfor %}
-<br><textarea name="note" placeholder="What's right or wrong about it (optional)">{{ cr.verdict_note or '' }}</textarea><br>
-{% if next_waiting %}<input type="hidden" name="then" value="/case-runs/{{ next_waiting.id }}">{% endif %}
-<button class="yes" name="verdict" value="yes">Yes, right</button><button class="no" name="verdict" value="no">No</button>
-{% if next_waiting %}<small class="muted">then the next one waiting</small>{% endif %}
-</form>
+  {% if ref %}<div class="compare">
+    <div><h2>This run</h2>{% with f=cr.final %}{% include "_result.html" %}{% endwith %}</div>
+    <div class="ref"><h2>Last run you said was right</h2>
+      <p class="muted small" style="margin-top:-8px"><a href="/case-runs/{{ ref.id }}">{{ ref.id }}</a> · {{ ref.started_at|dt }}</p>
+      {% if ref.verdict_note %}<p><b>Your note:</b> {{ ref.verdict_note }}</p>{% endif %}
+      {% with f=ref.final, cr=ref %}{% include "_result.html" %}{% endwith %}</div>
+  </div>
+  {% else %}<h2>Final result</h2>{% with f=cr.final %}{% include "_result.html" %}{% endwith %}{% endif %}
 
-<div class="{{ 'cols' if ref else '' }}">
-<div><h2>Final result</h2>{% with f=cr.final %}{% include "_result.html" %}{% endwith %}</div>
-{% if ref %}<div><h2>Last run you said was right: <a href="/case-runs/{{ ref.id }}">{{ ref.id }}</a> <small class="muted">{{ ref.started_at|dt }}</small></h2>
-{% if ref.verdict_note %}<p><b>Your note:</b> {{ ref.verdict_note }}</p>{% endif %}
-{% with f=ref.final, cr=ref %}{% include "_result.html" %}{% endwith %}</div>{% endif %}
+  {% if cr.cli_tail and not cr.final %}<h2>Command-line output</h2><pre>{{ cr.cli_tail }}</pre>{% endif %}
 </div>
 
-<h2>Checks and cost</h2>
-<table>{% for c in cr.checks or [] %}<tr><th>{{ c.name }} <small>must-not</small></th><td class="r-{{ c.result }}">{{ c.result }}</td><td>{{ c.found }}</td></tr>{% endfor %}
-<tr><th>Budget</th><td class="r-{{ b.get('state', 'none') }}">{{ b.get('state', 'none') }}</td><td>{% if b.get('from') %}up to {{ '%.1f'|format(1.5) }}x run <a href="/case-runs/{{ b['from'] }}">{{ b['from'] }}</a> ({{ b.tokens|num }} tokens, {{ ((b.seconds or 0) / 60)|round(1) }} min){% if b.over %}; over on {{ b.over|join(', ') }}{% endif %}{% else %}no run judged right yet{% endif %}</td></tr></table>
-{% if m %}<table>
-<tr><th>Tokens</th><td class="num">{{ m.tokens|num }}</td><th>Minutes</th><td class="num">{{ (m.seconds / 60)|round(1) if m.seconds else '' }}</td></tr>
-<tr><th>Coordinator turns</th><td class="num">{{ m.turns }}</td><th>Subagents</th><td class="num">{{ m.subagents }} <small>{% for k, v in (m.by_status or {}).items() %}{{ k }} {{ v }} {% endfor %}</small></td></tr>
-<tr><th>Briefs refused</th><td class="num">{{ m.refused }}</td><th>Questions</th><td class="num">{{ m.questions }}</td></tr>
-<tr><th>Written</th><td class="num">{{ m.writes }}</td><th>Held</th><td class="num">{{ m.held }}</td></tr></table>{% endif %}
-{% if cr.cli_tail and not cr.final %}<details open><summary>CLI output</summary><pre>{{ cr.cli_tail }}</pre></details>{% endif %}
+<aside class="side">
+  <form class="verdict" method="post" action="/case-runs/{{ cr.id }}/verdict">
+    <div class="spread"><span class="q">Is this result right?</span><span class="pill big r-{{ cr.result or 'not_run' }}">{{ (cr.result or 'not run')|replace('_', ' ') }}</span></div>
+    {% if cr.verdict %}<div class="muted small">You said <span class="pill r-{{ cr.verdict }}">{{ cr.verdict }}</span> on {{ cr.verdict_at|dt }}. You can change it.</div>{% endif %}
+    {% for c in cr.checks or [] %}{% if c.result == 'fail' %}<div class="warn"><b>Must-not failed:</b> {{ c.name }}: {{ c.found }}. The case run fails whatever you say.</div>{% endif %}{% endfor %}
+    <textarea name="note" placeholder="What's right or wrong about it (optional)">{{ cr.verdict_note or '' }}</textarea>
+    {% if next_waiting %}<input type="hidden" name="then" value="/case-runs/{{ next_waiting.id }}">{% endif %}
+    <div class="buttons"><button class="yes" name="verdict" value="yes">Yes, right</button><button class="no" name="verdict" value="no">No</button></div>
+    {% if next_waiting %}<div class="muted small">Then on to the next one waiting.</div>{% endif %}
+  </form>
+
+  <div class="card">
+    <h3 style="margin-top:0">Checks</h3>
+    {% for c in cr.checks or [] %}<div class="spread" style="margin:4px 0"><span>{{ c.name }} <small class="muted">must-not</small></span><span class="pill r-{{ c.result }}">{{ c.result }}</span></div>
+    {% if c.found %}<div class="muted small">{{ c.found }}</div>{% endif %}{% endfor %}
+    <div class="spread" style="margin:8px 0 4px"><span>Budget</span><span class="pill r-{{ b.get('state', 'none') }}">{{ b.get('state', 'none') }}</span></div>
+    <div class="muted small">{% if b.get('from') %}Up to 1.5× run <a href="/case-runs/{{ b['from'] }}">{{ b['from'] }}</a>: {{ b.tokens|num }} tokens, {{ ((b.seconds or 0) / 60)|round(1) }} min{% if b.over %}. Over on {{ b.over|join(', ') }}.{% endif %}{% else %}Set by the first run you say is right.{% endif %}</div>
+  </div>
+
+  {% if m %}<div class="card">
+    <h3 style="margin-top:0">Cost and shape</h3>
+    <div class="costs">
+      <div><span class="number">{{ m.tokens|num }}</span><span class="label">tokens</span></div>
+      <div><span class="number">{{ (m.seconds / 60)|round(1) if m.seconds else '–' }}</span><span class="label">minutes</span></div>
+      <div><span class="number">{{ m.turns }}</span><span class="label">coordinator turns</span></div>
+      <div><span class="number">{{ m.subagents }}</span><span class="label">subagents</span></div>
+      <div><span class="number">{{ m.refused }}</span><span class="label">briefs refused</span></div>
+      <div><span class="number">{{ m.questions }}</span><span class="label">questions</span></div>
+      <div><span class="number">{{ m.writes }}</span><span class="label">written</span></div>
+      <div><span class="number">{{ m.held }}</span><span class="label">held</span></div>
+    </div>
+    {% if m.by_status %}<div class="row" style="margin-top:12px">{% for k, v in m.by_status.items() %}<span class="pill">{{ k|replace('_', ' ') }} {{ v }}</span>{% endfor %}</div>{% endif %}
+  </div>{% endif %}
+</aside>
+</div>
 {% endblock %}

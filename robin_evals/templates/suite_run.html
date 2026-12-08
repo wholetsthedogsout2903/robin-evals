@@ -1,7 +1,13 @@
-{% extends "base.html" %}{% block title %}Suite run {{ sr.id }}{% endblock %}{% block body %}
-<p><a href="/">← Robin evals</a></p>
-<h1>Suite run {{ sr.id }} <span class="muted">· {{ sr.suite }}</span></h1>
-<p class="muted">Started {{ sr.started_at|dt }}{% if sr.ended_at %}, ended {{ sr.ended_at|dt }}{% endif %}{% if sr.label %} · {{ sr.label }}{% endif %} · robin-main <code>{{ sr.robin_commit }}</code></p>
-<p>{{ counts.pass }} pass · {{ counts.fail }} fail · {{ counts.awaiting }} awaiting your verdict</p>
+{% extends "base.html" %}{% block title %}Suite run {{ sr.id }} · Robin evals{% endblock %}{% block body %}
+<p class="crumbs"><a href="/">Cases</a> / suite run {{ sr.id }}</p>
+<p class="eyebrow">Suite run · {{ sr.suite }}</p>
+<h1>{{ sr.label or sr.id }}</h1>
+<p class="muted">Started {{ sr.started_at|dt }}{% if sr.ended_at %}, ended {{ sr.ended_at|dt }}{% endif %} · robin-main <code>{{ sr.robin_commit }}</code></p>
+<div class="stats">
+  <div class="stat"><span class="number">{{ counts.pass }}</span><span class="label">Pass</span></div>
+  <div class="stat"><span class="number" style="color:var(--alert)">{{ counts.fail }}</span><span class="label">Fail</span></div>
+  <div class="stat{{ ' hot' if counts.awaiting }}"><span class="number">{{ counts.awaiting }}</span><span class="label">Awaiting your verdict</span></div>
+</div>
+<h2>Case runs</h2>
 {% with rows=rows, show_case=True %}{% include "_rows.html" %}{% endwith %}
 {% endblock %}

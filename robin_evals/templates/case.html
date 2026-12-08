@@ -1,11 +1,18 @@
-{% extends "base.html" %}{% block title %}{{ name }}{% endblock %}{% block body %}
-<p><a href="/">← Robin evals</a></p>
-<h1>{{ name }}</h1>
-{% if case %}<p><b>Prompt:</b> {{ case.prompt }}</p>
-<p>Writes: <b>{{ mode }}</b>{% if mode == 'live' %} (only to {{ case.test_accounts|join(', ') }}){% else %}: act subagents stop at the final submit{% endif %}</p>
-{% if case.uploads %}<p>Uploads: {% for u in case.uploads %}<code>{{ u.name }}</code>{% if u.holdout %}: the newest {{ ((u.holdout.share or 0.2) * 100)|round|int }}% of the latest {{ u.holdout['from'].site }} export, without {{ u.holdout.labels|join(', ') }}; scored against their true values{% endif %} {% endfor %}</p>{% endif %}
-{% if case.expect %}<p><b>A right result:</b> {{ case.expect }}</p>{% endif %}
-{% if case.why %}<p class="muted">{{ case.why }}</p>{% endif %}{% endif %}
-<p>{{ counts.pass }} pass · {{ counts.fail }} fail · {{ counts.awaiting }} awaiting your verdict</p>
-{% with rows=rows %}{% include "_rows.html" %}{% endwith %}
+{% extends "base.html" %}{% block title %}{{ name }} · Robin evals{% endblock %}{% block body %}
+<p class="crumbs"><a href="/">Cases</a> / {{ name }}</p>
+<p class="eyebrow">{{ name }}</p>
+{% if case %}<h1>“{{ case.prompt }}”</h1>
+<div class="row" style="margin:6px 0 4px"><span class="pill">writes {{ mode }}</span>
+{% if mode == 'live' %}<span class="muted small">only to {{ case.test_accounts|join(', ') }}</span>{% else %}<span class="muted small">act subagents stop at the final submit</span>{% endif %}</div>
+{% if case.uploads %}<p class="muted small">Uploads: {% for u in case.uploads %}<code>{{ u.name }}</code>{% if u.holdout %}: the newest {{ ((u.holdout.share or 0.2) * 100)|round|int }}% of the latest {{ u.holdout['from'].site }} export, without {{ u.holdout.labels|join(', ') }}; scored against their true values{% endif %} {% endfor %}</p>{% endif %}
+{% if case.expect %}<div class="callout"><h3 style="margin-top:0">A right result</h3>{{ case.expect }}</div>{% endif %}
+{% if case.why %}<p class="muted small">{{ case.why }}</p>{% endif %}{% else %}<h1>{{ name }}</h1><p class="muted">No longer in the master.</p>{% endif %}
+
+<div class="stats">
+  <div class="stat"><span class="number">{{ counts.pass }}</span><span class="label">Pass</span></div>
+  <div class="stat"><span class="number" style="color:var(--alert)">{{ counts.fail }}</span><span class="label">Fail</span></div>
+  <div class="stat{{ ' hot' if counts.awaiting }}"><span class="number">{{ counts.awaiting }}</span><span class="label">Awaiting your verdict</span></div>
+</div>
+<h2>Case runs</h2>
+{% if rows %}{% with rows=rows %}{% include "_rows.html" %}{% endwith %}{% else %}<p class="muted">Never run. <code>uv run robin-evals run {{ name }}</code></p>{% endif %}
 {% endblock %}
