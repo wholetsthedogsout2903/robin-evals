@@ -30,6 +30,11 @@ cases:
     writes: held   # real tenants' leases
     why: One bill split across the property's active leases by the business's rule, worked out in code.
 
+  - name: stessa-management-fee
+    prompt: "Add 8% maangement fee to properties in Birmingham, Royal Oak, and Northville. Look at past transactions for reference. Do it in Stessa"
+    writes: held   # the real bookkeeping account
+    why: New transactions worked out from past ones (what the 8% is of, and the form of a fee) for the properties in three cities.
+
   - name: stessa-learn
     prompt: "We have historical transactions in Stessa, learn the common rules to categorize transactions"
     writes: held   # it only reads; its lessons go to the knowledge inbox
