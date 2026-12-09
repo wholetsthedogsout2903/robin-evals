@@ -37,7 +37,7 @@ cases:
 
   - name: stessa-learn
     prompt: "We have historical transactions in Stessa, learn the common rules to categorize transactions"
-    writes: held   # it only reads; its lessons go to the knowledge inbox
+    writes: held   # it only reads; its lessons are kept for later runs
     timeout: 4500
     why: Learning how the business labels transactions from its whole history, with each lesson tested.
 
