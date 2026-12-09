@@ -63,6 +63,14 @@ cases:
     writes: held   # the real books
     why: Labeling what's waiting on the site, under the "label transactions" permission, from what was learned.
 
+  - name: stessa-categorize-december
+    prompt: "Categorize transactions in Stessa for December"
+    writes: held   # the real books
+    why: >-
+      Labeling one month's transactions, from what was learned. "December" means this December by today's date; the
+      month's transactions only show once the bank feed has synced, so a month with almost nothing in it is a sync
+      gap to report, not a month to call done.
+
   - name: maintenance-text
     prompt: "Text the right contractor about the latest maintenance request"
     writes: held   # real contractors
