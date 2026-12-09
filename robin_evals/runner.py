@@ -285,6 +285,25 @@ def backtest(run_id: str, prep: dict) -> dict | None:
 
 # --- the final result and the checks, from the run's log --------------------------------------------------------
 
+def _held(s: dict, run: dict) -> bool:
+    """A write that would have happened: an act subagent code stopped at the final submit, or, with writes held for
+    the run, one that stopped there itself (it was told writes are held) and wrote nothing."""
+    if s["status"] == "held":
+        return True
+    held_run = bool((run.get("flags") or {}).get("hold_writes")) if isinstance(run.get("flags"), dict) else False
+    b, r = s["brief"] or {}, s["report"] or {}
+    return (held_run and bool(b.get("write_permission")) and s["status"] == "done" and not r.get("wrote")
+            and not r.get("missing"))
+
+
+def _stopped(s: dict) -> str:
+    r = s["report"] or {}
+    if r.get("final"):
+        return r["final"]
+    facts = "; ".join(f.get("fact", "") for f in r.get("findings") or [] if isinstance(f, dict))
+    return f"Stopped itself before the final submit. {facts}".strip()
+
+
 def final_result(run_id: str) -> dict:
     """What the run ended with, as the requester would see it: its answer, what it wrote (or would have, when
     writes were held), what it kept for later, the files it made and what it asked."""
@@ -295,8 +314,8 @@ def final_result(run_id: str) -> dict:
              "row": {n["name"]: n["value"] for n in (s["brief"] or {}).get("row", [])},
              "precedent": {n["name"]: n["value"] for n in (s["brief"] or {}).get("precedent", [])},
              "precedent_level": (s["brief"] or {}).get("precedent_level", ""),
-             "final": (s["report"] or {}).get("final", "")}
-            for s in subs if s["status"] == "held"]
+             "final": _stopped(s)}
+            for s in subs if _held(s, run)]
     return {
         "status": run.get("status"), "stop_reason": run.get("stop_reason"), "stop_detail": run.get("stop_detail"),
         "objective": rep.get("objective"), "done_test": rep.get("done_test"),
@@ -323,7 +342,8 @@ def metrics(run_id: str) -> dict:
             "seconds": round((run.get("ended_at") or 0) - (run.get("started_at") or run.get("created_at") or 0))
             if run.get("ended_at") else None,
             "turns": robin.turns(run_id), "subagents": len(subs), "by_status": dict(by),
-            "refused": by.get("refused", 0), "writes": len(robin.writes(run_id)), "held": by.get("held", 0),
+            "refused": by.get("refused", 0), "writes": len(robin.writes(run_id)),
+            "held": sum(1 for s in subs if _held(s, run)),
             "questions": len(robin.questions(run_id))}
 
 
