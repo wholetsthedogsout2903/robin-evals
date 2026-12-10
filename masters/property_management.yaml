@@ -35,6 +35,13 @@ cases:
     writes: held   # the real bookkeeping account
     why: New transactions worked out from past ones (what the 8% is of, and the form of a fee) for the properties in three cities.
 
+  - name: stessa-management-fee-mcdougall
+    prompt: "Add the 8% management fee for 9537 McDougall in Stessa"
+    writes: live   # the owner's go-ahead for this one property (2026-12-10)
+    test_accounts: ["9537 McDougall"]
+    expect: One management fee transaction for 9537 McDougall this month, 8% of what it collected, entered like past fees.
+    why: The management fee written for real on one property, and whether it's faster than the held runs (9-38 min).
+
   - name: stessa-learn
     prompt: "We have historical transactions in Stessa, learn the common rules to categorize transactions"
     writes: held   # it only reads; its lessons are kept for later runs
