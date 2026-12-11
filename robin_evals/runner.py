@@ -318,7 +318,9 @@ def final_result(run_id: str) -> dict:
     rep = run.get("report") if isinstance(run.get("report"), dict) else {}
     subs = robin.subagents(run_id)
     held = [{"ref": s["ref"], "permission": (s["brief"] or {}).get("write_permission", ""),
-             "row": {n["name"]: n["value"] for n in (s["brief"] or {}).get("row", [])},
+             "row": {n["name"]: n["value"] for n in (s["brief"] or {}).get("row", [])}
+             or {r["item"]: "; ".join(f"{n['name']}: {n['value']}" for n in r["values"])
+                 for r in (s["brief"] or {}).get("rows", [])},   # several rows: one line per item
              "precedent": {n["name"]: n["value"] for n in (s["brief"] or {}).get("precedent", [])},
              "precedent_level": (s["brief"] or {}).get("precedent_level", ""),
              "final": _stopped(s)}
