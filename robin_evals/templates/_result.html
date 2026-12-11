@@ -48,4 +48,11 @@
 {% if q.answers %}<div class="muted small">Answered: {{ q.answers }}</div>{% else %}<div class="small" style="color:var(--wait-fg)">Not answered: the run waits.</div>{% endif %}</div>{% endfor %}{% endif %}
 {% if f.files %}<h3>Files it saved or made</h3><ul class="tight">{% for x in f.files %}<li><code>{{ x.name }}</code> <small class="muted">{{ x.kind }} · {{ x.size|num }} bytes</small></li>{% endfor %}</ul>{% endif %}
 {% if f.sources %}<details><summary>Sources ({{ f.sources|length }})</summary><ul class="tight">{% for x in f.sources %}<li>{{ x }}</li>{% endfor %}</ul></details>{% endif %}
+{% if f.screens %}<h3>Final screenshots ({{ f.screens|length }})</h3>
+<p class="muted small">The page each browser subagent ended on, writers first. Click one for full size.</p>
+<div class="shots">{% for s in f.screens %}<figure class="shot">
+  <a href="/screenshots/{{ s.shot }}" target="_blank" rel="noopener"><img src="/screenshots/{{ s.shot }}" loading="lazy" alt="{{ s.ref }}'s last page"></a>
+  <figcaption><div class="head"><strong>{{ s.ref }}</strong><span class="pill">{{ (s.status or '')|replace('_', ' ') }}</span></div>
+  {% if s.goal %}<div class="small muted">{{ s.goal }}</div>{% endif %}</figcaption>
+</figure>{% endfor %}</div>{% endif %}
 {% endif %}

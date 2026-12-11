@@ -11,7 +11,7 @@ from pathlib import Path
 
 from robin_evals.config import ROBIN_DB, ROBIN_DIR, RUN_TIMEOUT, RUN_USER
 
-JSON_COLS = {"report", "flags", "brief", "row", "origin", "items", "answers", "fields"}
+JSON_COLS = {"report", "flags", "brief", "row", "origin", "items", "answers", "fields", "data"}
 
 
 def _ro():
@@ -42,8 +42,26 @@ def run(run_id: str) -> dict | None:
 
 
 def subagents(run_id: str) -> list[dict]:
-    return query("SELECT ref, type, kind, status, brief, report, tokens, seconds FROM subagents WHERE run_id = ? "
-                 "ORDER BY seq", run_id)
+    return query("SELECT seq, ref, type, kind, status, brief, report, tokens, seconds, ended_at FROM subagents "
+                 "WHERE run_id = ? ORDER BY seq", run_id)
+
+
+def steps(run_id: str) -> list[dict]:
+    """Each browser step a run's subagents took: the page, and what the browser agent did and what came of it."""
+    return query("SELECT subtask_index, step, ts, url, data FROM agent_steps WHERE run_id = ? ORDER BY ts, id", run_id)
+
+
+def event_counts(run_id: str, types: tuple[str, ...]) -> dict[str, int]:
+    rows = query(f"SELECT type, COUNT(*) n FROM events WHERE run_id = ? AND type IN ({','.join('?' * len(types))}) "
+                 "GROUP BY type", run_id, *types)
+    return {r["type"]: r["n"] for r in rows}
+
+
+def last_screenshots(run_id: str) -> dict[int, str]:
+    """Each browser subagent's last screenshot, by its seq: the page as it was when it finished."""
+    rows = query("SELECT subtask_index, screenshot_ref FROM agent_steps WHERE run_id = ? AND screenshot_ref IS NOT NULL "
+                 "ORDER BY id", run_id)
+    return {r["subtask_index"]: r["screenshot_ref"] for r in rows}
 
 
 def writes(run_id: str) -> list[dict]:
@@ -60,7 +78,7 @@ def questions(run_id: str) -> list[dict]:
 
 
 def files(run_id: str) -> list[dict]:
-    return query("SELECT name, path, size, origin FROM files WHERE run_id = ? ORDER BY created_at", run_id)
+    return query("SELECT name, path, size, origin, created_at FROM files WHERE run_id = ? ORDER BY created_at", run_id)
 
 
 def file_named(name: str) -> dict | None:
@@ -79,7 +97,14 @@ def latest_download(site: str, name_starts: str = "", ext: str = "") -> dict | N
 
 
 def commit() -> str:
-    return _git(ROBIN_DIR)
+    """robin-main's commit, with a + when it has uncommitted changes, so a timeline shows what was really run."""
+    c = _git(ROBIN_DIR)
+    try:
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROBIN_DIR,
+                               capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        dirty = ""
+    return c + "+" if c and dirty else c
 
 
 def _git(path: Path) -> str:

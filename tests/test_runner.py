@@ -15,12 +15,15 @@ ROBIN_SCHEMA = """
 CREATE TABLE runs (id TEXT, prompt TEXT, status TEXT, stop_reason TEXT, stop_detail TEXT, report TEXT, tokens INTEGER,
   flags TEXT, started_at REAL, ended_at REAL, created_at REAL);
 CREATE TABLE subagents (run_id TEXT, seq INTEGER, ref TEXT, type TEXT, kind TEXT, status TEXT, brief TEXT, report TEXT,
-  tokens INTEGER, seconds REAL);
+  tokens INTEGER, seconds REAL, ended_at REAL);
 CREATE TABLE writes (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, permission TEXT, target TEXT, row TEXT,
   description TEXT, verified INTEGER, evidence TEXT);
 CREATE TABLE coordinator_turns (run_id TEXT, turn INTEGER);
 CREATE TABLE questions (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, items TEXT, answers TEXT);
 CREATE TABLE files (name TEXT, path TEXT, size INTEGER, origin TEXT, run_id TEXT, created_at REAL);
+CREATE TABLE agent_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, subtask_index INTEGER, step INTEGER,
+  screenshot_ref TEXT, ts REAL, url TEXT, data TEXT);
+CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, type TEXT);
 """
 
 
@@ -63,7 +66,7 @@ def add_run(robin_db, run_id, prompt="p", tokens=1000, answer="A", held=(), writ
                    "kept_for_later": ["K1"], "left_for_later": []}), tokens, "{}", now, now + seconds, now)
     db(robin_db, "INSERT INTO coordinator_turns VALUES (?, 1)", run_id)
     for i, row in enumerate(held):
-        db(robin_db, "INSERT INTO subagents VALUES (?,?,?,?,?,?,?,?,?,?)", run_id, i + 1, f"site-editor-{i + 1}",
+        db(robin_db, "INSERT INTO subagents VALUES (?,?,?,?,?,?,?,?,?,?,NULL)", run_id, i + 1, f"site-editor-{i + 1}",
            "site-editor", "act", "held",
            json.dumps({"write_permission": "P", "row": [{"name": k, "value": v} for k, v in row.items()],
                        "precedent_level": "same item", "precedent": [{"name": "k", "value": "old"}]}),
@@ -224,3 +227,97 @@ def test_the_dashboard_shows_the_result_and_takes_a_verdict_only_from_its_own_pa
     assert (row["verdict"], row["verdict_note"], row["result"]) == ("no", "memo lacks the period", "fail")
     assert "Waiting for your verdict (0)" in c.get("/").text
     assert c.get("/cases/a").status_code == 200
+
+
+def test_the_result_shows_the_page_each_browser_subagent_ended_on_writers_first(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    from fastapi.testclient import TestClient
+    from robin_evals import config, web
+    master(tmp, [{"name": "a", "prompt": "do a"}])
+    fake_runs(monkeypatch, robin_db, held=[{"memo": "M1"}])
+    cr = runner.run_case(runner.find_cases(["a"])[0])
+    rid = store.one("SELECT run_id FROM case_runs WHERE id = ?", cr)["run_id"]
+    db(robin_db, "INSERT INTO subagents VALUES (?,?,?,?,?,?,?,?,?,?,NULL)", rid, 2, "site-reader-1", "site-reader",
+       "research", "done", json.dumps({"goal": "find x"}), "{}", 10, 1.0)
+    for seq, step in ((2, 1), (1, 1), (1, 2), (2, 2)):
+        db(robin_db, "INSERT INTO agent_steps (run_id, subtask_index, step, screenshot_ref) VALUES (?,?,?,?)",
+           rid, seq, step, f"{rid}/{seq}{step:03d}.png")
+    shots = tmp / "shots" / rid
+    shots.mkdir(parents=True)
+    (shots / "1002.png").write_bytes(b"png")
+    monkeypatch.setattr(config, "ROBIN_SCREENSHOTS", tmp / "shots")
+    runner.score_case_run(cr)
+    f = store.one("SELECT final FROM case_runs WHERE id = ?", cr)["final"]
+    assert [(s["ref"], s["shot"]) for s in f["screens"]] == [("site-editor-1", f"{rid}/1002.png"),
+                                                             ("site-reader-1", f"{rid}/2002.png")]
+    c = TestClient(web.app)
+    assert f"/screenshots/{rid}/1002.png" in c.get(f"/case-runs/{cr}").text
+    assert c.get(f"/screenshots/{rid}/1002.png").content == b"png"
+    assert c.get(f"/screenshots/{rid}/2002.png").status_code == 404  # not on disk
+    assert c.get(f"/screenshots/{rid}/..%2F..%2Fsecret.png").status_code == 404
+
+
+def step(robin_db, run_id, seq, n, url, action, said="", error=None):
+    db(robin_db, "INSERT INTO agent_steps (run_id, subtask_index, step, ts, url, data) VALUES (?,?,?,?,?,?)", run_id,
+       seq, n, time.time() + n / 1000, url, json.dumps({"actions": [action], "results": [
+           {"extracted_content": said, **({"error": error} if error else {})}]}))
+
+
+def test_a_cases_path_is_scored_from_the_runs_browser_actions_downloads_and_subagents(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    path = ['site-a: click "Begin"', 'helper: done',
+            ['site-a: pick "Value One"', 'site-a: type "abc"'],   # any order: one form's fields
+            'site-a: download "Export"', 'site-a: open "/page-x"', 'site-a: submit "Save"']
+    master(tmp, [{"name": "a", "prompt": "do a", "path": path}])
+    fake_runs(monkeypatch, robin_db)
+    from robin_evals import robin
+    real = robin.start_run
+
+    def start(prompt, hold_writes, timeout=None):
+        rid, out = real(prompt, hold_writes, timeout)
+        step(robin_db, rid, 1, 1, "https://www.site-a.test/home", {"click": {"index": 1}}, 'Clicked button "Begin"')
+        db(robin_db, "INSERT INTO subagents VALUES (?,?,?,?,?,?,?,?,?,?,?)", rid, 2, "helper-1", "helper", "read",
+           "done", "{}", "{}", 1, 1.0, time.time() + 0.002)
+        step(robin_db, rid, 1, 3, "https://www.site-a.test/form", {"input": {"index": 2, "text": "ABC"}}, "Typed")
+        step(robin_db, rid, 1, 4, "https://www.site-a.test/form", {"click": {"index": 3}},
+             'Clicked li role=option "Value  One" id=x')
+        step(robin_db, rid, 1, 5, "https://www.site-a.test/form", {"click": {"index": 4}}, "", error="no such element")
+        step(robin_db, rid, 1, 6, "https://www.site-a.test/form", {"click": {"index": 3}},
+             'Clicked li role=option "Value  One" id=x')                     # a repeat
+        db(robin_db, "INSERT INTO events (run_id, type) VALUES (?, 'loop')", rid)
+        return rid, out
+    monkeypatch.setattr(robin, "start_run", start)
+    held = runner.run_case(runner.find_cases(["a"])[0])
+    m = store.one("SELECT metrics FROM case_runs WHERE id = ?", held)["metrics"]
+    states = {x["milestone"]: x["state"] for x in m["path"]["milestones"]}
+    assert states == {path[0]: "in order", path[1]: "in order", path[2][0]: "in order", path[2][1]: "in order",
+                      path[3]: "missed", path[4]: "missed", path[5]: "held"}   # no submit when writes are held
+    assert (m["path"]["in_order"], m["path"]["total"], m["path"]["first_miss"]) == (4, 6, path[3])
+    assert next(x for x in m["path"]["milestones"] if x["milestone"] == path[2][0])["at"] == "1 step 4"
+    assert (m["browser_steps"], m["failed_steps"], m["repeated_steps"], m["loop_warnings"]) == (5, 1, 1, 1)
+
+    master(tmp, [{"name": "bad", "prompt": "p", "path": ["site-a clicks the thing"]}])
+    with pytest.raises(ValueError, match="bad"):
+        runner.load_master()
+
+
+def test_a_suite_shows_each_case_run_by_run_and_one_metric_over_time(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    from fastapi.testclient import TestClient
+    from robin_evals import web
+    master(tmp, [{"name": "a", "prompt": "do a", "path": ['helper: done']}, {"name": "b", "prompt": "do b"}])
+    (tmp / "suites" / "all.yaml").write_text("master: m\nall: true\ndescription: every case\n")
+    fake_runs(monkeypatch, robin_db)
+    first = runner.run_suite("all", label="before", log=lambda *_: None)
+    second = runner.run_suite("all", label="after", log=lambda *_: None)
+    c = TestClient(web.app)
+    page = c.get("/suites/all").text
+    assert "before" in page and "after" in page and page.count('<svg class="chart"') == 2   # one per case
+    assert "path 0/1" in page                                                               # case a has a path
+    tokens = c.get("/suites/all?metric=tokens").text
+    assert "Tokens: " in tokens and "1k" in tokens
+    for sr in (first, second):
+        assert f"/suite-runs/{sr}" in page
+    case = c.get("/cases/a").text
+    assert case.count('<svg class="chart"') == 10 and "helper: done" in case                  # every metric
+    assert c.get("/suites/none").status_code == 404

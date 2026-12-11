@@ -55,6 +55,18 @@
       <div><span class="number">{{ m.held }}</span><span class="label">held</span></div>
     </div>
     {% if m.by_status %}<div class="row" style="margin-top:12px">{% for k, v in m.by_status.items() %}<span class="pill">{{ k|replace('_', ' ') }} {{ v }}</span>{% endfor %}</div>{% endif %}
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Path</h3>
+    {% if m.path %}<p><span class="number-inline">{{ m.path.in_order }} of {{ m.path.total }}</span> milestones reached in order{% if m.path.first_miss %}; first went wrong at <code>{{ m.path.first_miss }}</code>{% endif %}</p>
+    <ol class="milestones">{% for x in m.path.milestones %}<li class="ms-{{ x.state|replace(' ', '-') }}"><span class="pill">{{ x.state }}</span> <code>{{ x.milestone }}</code>{% if x.at %} <small class="muted">{{ x.at }}</small>{% endif %}</li>{% endfor %}</ol>
+    {% else %}<p class="muted small">This case has no path yet: add one to the master.</p>{% endif %}
+    <div class="costs">
+      <div><span class="number">{{ m.browser_steps if m.browser_steps is defined else '–' }}</span><span class="label">browser actions</span></div>
+      <div><span class="number">{{ m.repeated_steps if m.repeated_steps is defined else '–' }}</span><span class="label">repeated</span></div>
+      <div><span class="number">{{ m.failed_steps if m.failed_steps is defined else '–' }}</span><span class="label">failed</span></div>
+      <div><span class="number">{{ m.loop_warnings if m.loop_warnings is defined else '–' }}</span><span class="label">loop warnings</span></div>
+    </div>
   </div>{% endif %}
 </aside>
 </div>

@@ -29,6 +29,10 @@ isn't a job and isn't a case. Those are robin-main's own unit tests and sandbox 
 | stessa-categorize-upload | Label an uploaded file of transactions: the backtest (below) | held |
 | stessa-categorize | Label what's uncategorized in Stessa | held |
 | maintenance-text | Text the right contractor about the newest request | held |
+| utility-bills-reuter | Water, gas and electric for a four-unit building, split by square footage with refunds to Unit 1 | held |
+| dte-latest-bills | Every DTE account's latest bill, amount and due date, each PDF saved | held (it only reads) |
+| building-inspection-email | The city's building department found on the web, one Gmail draft | held |
+| rental-certificate-marywood | The city's form from Drive, filled from the records and the lease | held |
 
 ## Principles
 
@@ -142,6 +146,21 @@ What the dashboard shows for a case run, all from the run's log:
 - what it kept for later runs (lessons, facts), the files it saved or made, the questions it asked;
 - for the backtest, its accuracy per label and the wrong rows;
 - cost: tokens, minutes, coordinator turns, subagents by how they ended, briefs refused.
+
+## The path, and the timeline
+
+A case can name its **path**: the milestones a right run reaches, in order, each `<site>: <verb> "<text>"` (open,
+click, pick, type, download, submit) or `<subagent type>: done`; a nested list is a group done in any order, such as
+one form's fields. Code scores it from the run's log: each browser action (its page and the element it acted on),
+each download, each subagent's end. A milestone is reached in order, out of order, missed, or held (the final
+submit, when writes are held). The score is how many were reached in order, and the first that wasn't is where the
+run went wrong. Every run, with a path or not, also gets its browser waste: actions, failed actions, actions
+repeating one of the same subagent's last four, and loop warnings.
+
+The **timeline** is one small chart per number, runs in time order: on a case's page, every run of it; on a
+suite's page (`/suites/<name>`), each suite run as a column, named by its date and robin-main's commit (a `+` when
+robin-main had uncommitted changes), with a table of each case's result, path and waste, and one chart per case for
+the metric you pick.
 
 ## Judging
 

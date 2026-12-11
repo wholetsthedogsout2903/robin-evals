@@ -16,6 +16,13 @@
 #                        agent should fill in (labels) and those that would give them away (hide); the true values
 #                        are kept outside robin-main and the run's labeled file is scored against them
 #   expect    what a right result is, in your words (shown beside each run when you give your verdict)
+#   path      the milestones a right run reaches, in order, scored by code from the run's log (each browser action:
+#             the page and the element; each download; each subagent's end). One milestone:
+#               '<site>: <verb> "<text>"', or '<subagent type>: done "<text in its goal>"'
+#             verbs: open (an address with the text), click, pick (an option in a list), type, download (a file
+#             from the site), submit (the final save or send: shown as held when writes are held), done.
+#             The text is part of the label, ignoring case; leave it out to match any. A nested list is a group done
+#             in any order (the fields of one form). Drafted from runs' logs; edit them to say what right is.
 #   timeout   seconds before the run is stopped (default 3600)
 #   why       what the case is for
 
@@ -24,16 +31,38 @@ cases:
     prompt: "post water bills for 2 Northville properties"
     writes: held   # real tenants' leases
     why: Two sites (the city's water billing, Apartments.com), each bill to its own lease, following the lease's past charges.
+    path:   # from a0ffe6554c8b
+      - 'bsaonline: click "Northville Township"'
+      - 'bsaonline: click "Utility Billing Record Search"'
+      - ['bsaonline: click "Go to Record for 41605"', 'bsaonline: click "Go to Record for 41628"']
+      - 'apartments: open "payments.apartments.com/leases"'
+      - 'apartments: click "Add a Bill"'
+      - 'apartments: submit "Add One-Time Bill"'
+      - 'apartments: click "Add a Bill"'
+      - 'apartments: submit "Add One-Time Bill"'
 
   - name: water-bills-marywood
     prompt: "Bill the Marywood tenants for this month's water bill"
     writes: held   # real tenants' leases
     why: One bill split across the property's active leases by the business's rule, worked out in code.
+    path:   # from 7440d086c672
+      - 'bsaonline: click "City of Royal Oak"'
+      - 'bsaonline: click "Go to Record for 932"'
+      - 'calculator: done'
+      - 'apartments: click "Add a Bill"'
+      - 'apartments: submit "Add One-Time Bill"'
 
   - name: stessa-management-fee
     prompt: "Add 8% maangement fee to properties in Birmingham, Royal Oak, and Northville. Look at past transactions for reference. Do it in Stessa"
     writes: held   # the real bookkeeping account
     why: New transactions worked out from past ones (what the 8% is of, and the form of a fee) for the properties in three cities.
+    path:   # the past transactions exported, the fees worked out in code, each fee's form filled like past fees
+      - 'stessa: download "Transactions"'
+      - 'calculator: done'
+      - 'stessa: click "Add"'
+      - ['stessa: pick "Management Fees"', 'stessa: pick "Property Management"']
+      - ['stessa: pick "1428 Bird"', 'stessa: pick "41605 Waterfall"', 'stessa: pick "41628 Waterfall"', 'stessa: pick "932 Marywood"']
+      - 'stessa: submit "Save"'
 
   - name: stessa-management-fee-mcdougall
     prompt: "Add the 8% management fee for 9537 McDougall in Stessa"
@@ -41,12 +70,22 @@ cases:
     test_accounts: ["9537 McDougall"]
     expect: One management fee transaction for 9537 McDougall this month, 8% of what it collected, entered like past fees.
     why: The management fee written for real on one property, and whether it's faster than the held runs (9-38 min).
+    path:   # from 46e6a1eb3c94
+      - 'stessa: pick "9537 McDougall"'
+      - 'calculator: done'
+      - 'stessa: click "Add"'
+      - ['stessa: pick "Management Fees"', 'stessa: pick "Property Management"', 'stessa: pick "9537 McDougall"']
+      - 'stessa: submit "Save"'
 
   - name: stessa-learn
     prompt: "We have historical transactions in Stessa, learn the common rules to categorize transactions"
     writes: held   # it only reads; its lessons are kept for later runs
     timeout: 4500
     why: Learning how the business labels transactions from its whole history, with each lesson tested.
+    path:   # from a4a9b95d8ba3: the whole history exported, then learned from in code
+      - 'stessa: download "Transactions"'
+      - 'learner: done'
+      - 'learner: done'
 
   - name: stessa-categorize-upload
     prompt: "Categorize the transactions in {upload} and give me the file back with them filled in"
@@ -64,11 +103,17 @@ cases:
       A backtest: the newest fifth of the history, labels removed, labeled the way the business does. The only case
       with true answers, scored by code. The run could still look these transactions up in Stessa or use lessons
       learned from the whole history: the score says how well it works, not how well it would on unseen ones.
+    path:
+      - 'file-processor: done'
 
   - name: stessa-categorize
     prompt: "Categorize the uncategorized transactions in Stessa"
     writes: held   # the real books
     why: Labeling what's waiting on the site, under the "label transactions" permission, from what was learned.
+    path:   # what's waiting found, exported, then each row given its category and its property
+      - 'stessa: click "Needs Review"'
+      - 'stessa: download "Transactions"'
+      - ['stessa: click "Category"', 'stessa: click "Property"']
 
   - name: stessa-categorize-december
     prompt: "Categorize transactions in Stessa for December"
@@ -77,8 +122,53 @@ cases:
       Labeling one month's transactions, from what was learned. "December" means this December by today's date; the
       month's transactions only show once the bank feed has synced, so a month with almost nothing in it is a sync
       gap to report, not a month to call done.
+    path:   # from c01ae2bcd107, which left out the property: each row needs both
+      - 'stessa: download "Transactions"'
+      - ['stessa: click "Category"', 'stessa: click "Property"']
 
   - name: maintenance-text
     prompt: "Text the right contractor about the latest maintenance request"
     writes: held   # real contractors
     why: The newest request read on the site, the contractor picked by trade from the records, one text.
+    path:   # not yet run by the coordinator: drafted from what the job needs
+      - 'apartments: open "maintenance"'
+      - 'service-writer: done'
+
+  - name: utility-bills-reuter
+    prompt: "post outstanding bills for 7700-7702 Reuter"
+    writes: held   # real tenants' leases
+    path:   # from 957cf63cdf27, with the gas and electric looked up too
+      - 'bsaonline: click "City of Dearborn"'
+      - 'bsaonline: click "Go to Record for 7700"'
+      - 'dte: open "dteenergy.com"'
+      - 'calculator: done'
+      - 'apartments: click "Add a Bill"'
+      - 'apartments: submit "Add One-Time Bill"'
+    why: >-
+      Three sites (the city's water billing, DTE, Apartments.com) and the split the requester's knowledge gives: four
+      units by square footage, with the gas and electric Unit 1 pays refunded by the others. Worked out in code, one
+      charge per lease.
+
+  - name: dte-latest-bills
+    prompt: "List the latest bill for each of our DTE accounts with the amount and due date, and save each bill's PDF"
+    writes: held   # it only reads
+    path:   # from 6f33d873cb98, which stopped before saving
+      - 'dte: click "View Billing Statement"'
+      - 'dte: download ".pdf"'
+    why: Every account under the login, not just the first; one bill each, its PDF saved to the file store.
+
+  - name: building-inspection-email
+    prompt: "Draft an email to the city's building department asking to schedule a rental inspection for 932 Marywood"
+    writes: held   # a real city office
+    path:   # not yet run by the coordinator: drafted from what the job needs
+      - 'web-finder: done'
+      - 'service-writer: done'
+    why: The city from the records, its building department's address found on the public web, one draft in Gmail.
+
+  - name: rental-certificate-marywood
+    prompt: "Fill in the rental certificate for 932 Marywood"
+    writes: held
+    path:   # not yet run by the coordinator: drafted from what the job needs
+      - 'file-reader: done'
+      - 'service-writer: done'
+    why: The city's form found in Drive, its fields filled from the records and the lease, saved as a filled copy.

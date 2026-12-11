@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from robin_evals import config, robin, store
+from robin_evals import config, path, robin, store
 
 BUDGET_MARGIN = 1.5    # a case run may use up to 1.5x the tokens and time of its cheapest run judged right
 SAMPLE_WRONG = 25      # wrong rows shown per label in a backtest
@@ -31,7 +31,14 @@ DEFAULT_MASTER = "property_management"
 # A suite run is one start of a suite, with an id, grouping the case runs it started.
 
 def load_master(master: str | None = None) -> list[dict]:
-    return yaml.safe_load((config.MASTERS_DIR / f"{master or DEFAULT_MASTER}.yaml").read_text())["cases"]
+    cases = yaml.safe_load((config.MASTERS_DIR / f"{master or DEFAULT_MASTER}.yaml").read_text())["cases"]
+    for c in cases:
+        if c.get("path"):
+            try:
+                path.steps_of(c["path"])
+            except ValueError as e:
+                raise ValueError(f"case {c['name']}: {e}") from None
+    return cases
 
 
 def list_suites() -> list[dict]:
@@ -316,6 +323,11 @@ def final_result(run_id: str) -> dict:
              "precedent_level": (s["brief"] or {}).get("precedent_level", ""),
              "final": _stopped(s)}
             for s in subs if _held(s, run)]
+    shots = robin.last_screenshots(run_id)
+    # The page each browser subagent ended on, writers first, so a result can be judged without signing in to the site
+    screens = sorted(({"ref": s["ref"], "type": s["type"], "kind": s["kind"], "status": s["status"],
+                       "goal": (s["brief"] or {}).get("goal", ""), "shot": shots[s["seq"]]}
+                      for s in subs if s.get("seq") in shots), key=lambda x: x["kind"] != "act")
     return {
         "status": run.get("status"), "stop_reason": run.get("stop_reason"), "stop_detail": run.get("stop_detail"),
         "objective": rep.get("objective"), "done_test": rep.get("done_test"),
@@ -324,7 +336,7 @@ def final_result(run_id: str) -> dict:
         "sources": rep.get("sources", []), "kept_for_later": rep.get("kept_for_later", []),
         "writes": [{"permission": w["permission"], "target": w["target"], "row": w["row"],
                     "description": w["description"], "verified": bool(w["verified"])} for w in robin.writes(run_id)],
-        "held": held,
+        "held": held, "screens": screens,
         "files": [{"name": f["name"], "size": f["size"], "kind": (f["origin"] or {}).get("kind", "")
                    if isinstance(f["origin"], dict) else ""} for f in robin.files(run_id)],
         "questions": [{"items": [i.get("text", i) if isinstance(i, dict) else i for i in (q["items"] or [])],
@@ -332,7 +344,8 @@ def final_result(run_id: str) -> dict:
     }
 
 
-def metrics(run_id: str) -> dict:
+def metrics(run_id: str, case: dict | None = None, mode: str = "held") -> dict:
+    """Cost, how the subagents ended, the browser's waste, and, for a case with a path, the milestones reached."""
     run = robin.run(run_id) or {}
     subs = robin.subagents(run_id)
     by = defaultdict(int)
@@ -344,7 +357,8 @@ def metrics(run_id: str) -> dict:
             "turns": robin.turns(run_id), "subagents": len(subs), "by_status": dict(by),
             "refused": by.get("refused", 0), "writes": len(robin.writes(run_id)),
             "held": sum(1 for s in subs if _held(s, run)),
-            "questions": len(robin.questions(run_id))}
+            "questions": len(robin.questions(run_id)), **path.waste(run_id),
+            "path": path.score((case or {}).get("path") or [], run_id, held=mode == "held")}
 
 
 def checks(case: dict, mode: str, final: dict) -> list[dict]:
@@ -399,7 +413,7 @@ def score_case_run(case_run_id: str, case: dict | None = None) -> dict:
         if bt is not None:
             final["backtest"] = bt
         chk = checks(case, cr["writes_mode"] or "held", final)
-        m = metrics(cr["run_id"])
+        m = metrics(cr["run_id"], case, cr["writes_mode"] or "held")
         bud = budget(cr["case_name"], cr["started_at"], m)
     store.execute("UPDATE case_runs SET final = ?, checks = ?, metrics = ?, budget = ?, result = ?, scored_at = ? "
                   "WHERE id = ?", final, chk, m, bud, result(cr["status"], cr["run_id"], chk, cr["verdict"]),
