@@ -73,6 +73,23 @@ def turns(run_id: str) -> int:
     return query("SELECT COUNT(*) n FROM coordinator_turns WHERE run_id = ?", run_id)[0]["n"]
 
 
+def open_question(run_id: str) -> dict | None:
+    rows = query("SELECT items, answers FROM questions WHERE run_id = ? AND answers IS NULL ORDER BY id DESC LIMIT 1",
+                 run_id)
+    return rows[0] if rows else None
+
+
+def answer(run_id: str, answers: list[str], timeout: int | None = None) -> str:
+    """Answers a waiting run's questions through its CLI, as the requester would, and lets it run on. Returns the
+    CLI's last output."""
+    try:
+        p = subprocess.run(["uv", "run", "bta", "co", "answer", run_id], cwd=ROBIN_DIR, input="\n".join(answers) + "\n",
+                           capture_output=True, text=True, timeout=timeout or RUN_TIMEOUT)
+        return (p.stdout + p.stderr)[-600:]
+    except subprocess.TimeoutExpired:
+        return f"timed out after {timeout or RUN_TIMEOUT}s while running on after its answers"
+
+
 def questions(run_id: str) -> list[dict]:
     return query("SELECT items, answers FROM questions WHERE run_id = ? ORDER BY id", run_id)
 

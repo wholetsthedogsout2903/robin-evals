@@ -37,7 +37,8 @@ def page(request: Request, template: str, **ctx) -> HTMLResponse:
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
-    """What waits for your verdict, then each case with its latest case runs, then suite runs."""
+    """Suites over time and suite runs, then each case with its latest case runs, then what waits for your
+    verdict."""
     store.init()
     waiting = store.query("SELECT * FROM case_runs WHERE result = 'awaiting' ORDER BY started_at DESC")
     cases = []

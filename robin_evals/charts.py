@@ -6,7 +6,9 @@ from html import escape
 
 # (key, title, what lower or higher means). Each is read from a case run's metrics.
 METRICS = [
+    ("check", "Checks: share of the case's checks that pass", "higher is better"),
     ("path", "Path: milestones reached in order", "higher is better"),
+    ("steps_path", "Steps to use: milestones in the steps readers and writers report", "higher is better"),
     ("browser_steps", "Browser actions", "lower is better"),
     ("repeated_steps", "Repeated actions", "lower is better"),
     ("failed_steps", "Failed actions", "lower is better"),
@@ -22,8 +24,11 @@ TITLES = {k: t for k, t, _ in METRICS}
 
 def value(m: dict | None, key: str) -> float | None:
     m = m or {}
-    if key == "path":
-        p = m.get("path") or {}
+    if key == "check":
+        c = m.get("check") or {}
+        return c.get("score")
+    if key in ("path", "steps_path"):
+        p = m.get(key) or {}
         return round(100 * p["in_order"] / p["total"]) if p.get("total") else None
     if key == "minutes":
         return round(m["seconds"] / 60, 1) if m.get("seconds") else None
@@ -34,7 +39,7 @@ def value(m: dict | None, key: str) -> float | None:
 def show(key: str, v: float | None) -> str:
     if v is None:
         return "–"
-    if key == "path":
+    if key in ("check", "path", "steps_path"):
         return f"{v:.0f}%"
     if key == "tokens":
         return f"{v / 1e6:.2f}M" if v >= 1e6 else f"{v / 1e3:.0f}k"
@@ -60,7 +65,7 @@ def line(key: str, points: list[dict], w: int = 320, h: int = 120) -> str:
     if not ys:
         return f'<svg class="chart" viewBox="0 0 {w} {h}" role="img" aria-label="no values yet"><text x="{pad_l}" ' \
                f'y="{h / 2}" class="ax">no values yet</text></svg>'
-    top = 100 if key == "path" else _top(max(ys))
+    top = 100 if key in ("check", "path", "steps_path") else _top(max(ys))
     n = len(points)
     X = lambda i: pad_l + (w - pad_l - pad_r) * (i / (n - 1) if n > 1 else 0.5)
     Y = lambda v: pad_t + (h - pad_t - pad_b) * (1 - v / top)

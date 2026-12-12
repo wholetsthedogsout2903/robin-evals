@@ -319,5 +319,163 @@ def test_a_suite_shows_each_case_run_by_run_and_one_metric_over_time(env, monkey
     for sr in (first, second):
         assert f"/suite-runs/{sr}" in page
     case = c.get("/cases/a").text
-    assert case.count('<svg class="chart"') == 10 and "helper: done" in case                  # every metric
+    assert case.count('<svg class="chart"') == 12 and "helper: done" in case                  # every metric
     assert c.get("/suites/none").status_code == 404
+
+
+def test_the_steps_readers_and_writers_report_are_scored_against_the_paths_browser_milestones(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    path = ['site-a: open "/list"', 'site-a: click "Begin"', 'helper: done',
+            ['site-a: pick "Value One"', 'site-a: type "abc"'], 'site-a: submit "Save"']
+    master(tmp, [{"name": "a", "prompt": "do a", "path": path, "writes": "live", "test_accounts": ["x"]}])
+    fake_runs(monkeypatch, robin_db)
+    from robin_evals import robin
+    real = robin.start_run
+
+    def sub(rid, seq, ref, typ, actions, left_out=0, at=0.0):
+        db(robin_db, "INSERT INTO subagents VALUES (?,?,?,?,?,?,?,?,?,?,?)", rid, seq, ref, typ, "act", "done", "{}",
+           json.dumps({"actions": actions, **({"actions_left_out": left_out} if left_out else {})}), 1, 1.0,
+           time.time() + at)
+
+    def start(prompt, hold_writes, timeout=None):
+        rid, out = real(prompt, hold_writes, timeout)
+        sub(rid, 1, "site-reader-1", "site-reader",
+            [{"verb": "open", "text": "https://www.site-a.test/list", "page": "www.site-a.test/home"},
+             {"verb": "click", "text": "Begin here", "page": "www.site-a.test/list"},
+             {"verb": "click", "text": "Something else", "page": "www.site-a.test/other"}], at=0.001)
+        sub(rid, 2, "site-editor-1", "site-editor",
+            [{"verb": "type", "text": "ABC", "field": "Name", "page": "www.site-a.test/form"},
+             {"verb": "submit", "text": "Save", "page": "www.site-a.test/form"}], left_out=2, at=0.002)
+        sub(rid, 3, "helper-1", "helper", [{"verb": "click", "text": "Value One", "page": "www.site-a.test/x"}],
+            at=0.003)                                                      # not a reader or writer: not counted
+        return rid, out
+    monkeypatch.setattr(robin, "start_run", start)
+    cr = runner.run_case(runner.find_cases(["a"])[0])
+    sp = store.one("SELECT metrics FROM case_runs WHERE id = ?", cr)["metrics"]["steps_path"]
+    states = {x["milestone"]: x["state"] for x in sp["milestones"]}
+    assert "helper: done" not in states   # a subagent's end isn't a step
+    assert states == {path[0]: "in order", path[1]: "in order", path[3][0]: "missed", path[3][1]: "in order",
+                      path[4]: "in order"}
+    assert (sp["in_order"], sp["total"], sp["first_miss"]) == (4, 5, path[3][0])
+    assert (sp["steps"], sp["extra"], sp["left_out"]) == (5, 1, 2)
+
+    master(tmp, [{"name": "b", "prompt": "do b", "path": ['helper: done']}])
+    from robin_evals import path as pathmod
+    assert pathmod.score_reported(['helper: done'], "none", held=False) is None   # no browser milestones
+
+
+def test_a_subagents_end_is_scored_with_the_steps_it_took_itself_not_another_subagents(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    path = ['site-a: open "/home"',
+            {"milestone": 'site-reader: done "beta"', "steps": ['site-a: click "Begin"', 'site-a: click "Records"']}]
+    master(tmp, [{"name": "a", "prompt": "do a", "path": path, "writes": "live", "test_accounts": ["x"]}])
+    fake_runs(monkeypatch, robin_db)
+    from robin_evals import robin
+    real = robin.start_run
+
+    def start(prompt, hold_writes, timeout=None):
+        rid, out = real(prompt, hold_writes, timeout)
+        now = time.time()
+        # site-reader-1 (goal alpha) clicks Begin; site-reader-2 (goal beta) clicks only Records
+        step(robin_db, rid, 1, 1, "https://www.site-a.test/home", {"click": {"index": 1}}, 'Clicked a "Begin"')
+        step(robin_db, rid, 2, 2, "https://www.site-a.test/home", {"click": {"index": 2}}, 'Clicked a "Records"')
+        for seq, ref, goal, acts in ((1, "site-reader-1", "read alpha", [{"verb": "click", "text": "Begin"}]),
+                                     (2, "site-reader-2", "read beta", [{"verb": "click", "text": "Records"}])):
+            db(robin_db, "INSERT INTO subagents VALUES (?,?,?,?,?,?,?,?,?,?,?)", rid, seq, ref, "site-reader",
+               "research", "done", json.dumps({"goal": goal}),
+               json.dumps({"actions": [{**a, "page": "www.site-a.test/home"} for a in acts]}), 1, 1.0,
+               now + 0.01 * seq)
+        return rid, out
+    monkeypatch.setattr(robin, "start_run", start)
+    cr = runner.run_case(runner.find_cases(["a"])[0])
+    m = store.one("SELECT metrics FROM case_runs WHERE id = ?", cr)["metrics"]
+    rows = [(x["milestone"], x["state"], x["within"]) for x in m["path"]["milestones"]]
+    end = path[1]["milestone"]
+    assert rows == [(path[0], "in order", ""), (end, "in order", ""),
+                    ('site-a: click "Begin"', "missed", end),        # site-reader-1 clicked it, not this one
+                    ('site-a: click "Records"', "in order", end)]
+    assert (m["path"]["in_order"], m["path"]["total"]) == (3, 4)
+    sp = m["steps_path"]   # the reported steps: the end isn't counted there, only its steps
+    assert [(x["milestone"], x["state"]) for x in sp["milestones"]] == [
+        (path[0], "in order"), (end, "not counted"), ('site-a: click "Begin"', "missed"),
+        ('site-a: click "Records"', "in order")]
+    assert (sp["in_order"], sp["total"]) == (2, 3)
+
+    master(tmp, [{"name": "bad", "prompt": "p", "path": [{"milestone": 'site-a: click "x"', "steps": ['site-a: click "y"']}]}])
+    with pytest.raises(ValueError, match="only a subagent's end"):
+        runner.load_master()
+
+
+def test_an_element_with_no_text_of_its_own_is_named_by_its_aria_label_or_id():
+    from robin_evals import path
+    e = {"kind": "browser", "site": "www.site-a.test", "url": "", "act": "click", "role": "", "ok": True, "typed": "",
+         "to": "", "label": path._unlabeled("Clicked input type=checkbox checkbox-state=unchecked id=TickMe name=TickMe")}
+    assert path.matches(path.parse('site-a: click "Tick me"'), e)
+    assert path._unlabeled('Clicked a id=x aria-label=Open the thing. Automatically switched to new tab') == \
+        "open the thing"
+
+
+def test_check_text_numbers_and_dates_match_by_value_and_form():
+    from robin_evals import check
+    a = "The deposit of $2,665.00 came in on Oct 5, 2026; 12 payments; due 2027-01-15."
+    assert check.has(a, "2,665.00") and check.has(a, "2665") and check.has(a, "$2665.0")
+    assert check.has(a, "10/05/2026") and check.has(a, "01/15/2027") and not check.has(a, "10/06/2026")
+    assert check.has(a, "12") and not check.has(a, "2,665.01") and not check.has("on 12/31/2026", "12")
+    assert check.has(a, "DEPOSIT of") and not check.has(a, "withdrawal")
+
+
+def test_a_case_with_a_check_is_scored_by_code_and_needs_no_verdict(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    chk = {"finish": "met", "answer_includes": ["1,234.50", "03/04/2026"], "answer_excludes": ["secret-x"],
+           "written": [{"site": "site", "includes": ["item k", "9.99"]}], "asked": False}
+    master(tmp, [{"name": "good", "prompt": "p", "writes": "live", "test_accounts": ["item k"], "check": chk},
+                 {"name": "bad", "prompt": "p", "writes": "live", "test_accounts": ["item k"], "check": chk}])
+    fake_runs(monkeypatch, robin_db, answer="It was $1234.5 on March 4, 2026.", written=[{"item": "item k 9.99"}])
+    cr = runner.run_case(runner.find_cases(["good"])[0])
+    row = store.one("SELECT result, metrics FROM case_runs WHERE id = ?", cr)
+    assert row["result"] == "pass" and row["metrics"]["check"]["passed"] == row["metrics"]["check"]["total"] == 8
+    fake_runs(monkeypatch, robin_db, answer="It was $1234.5, secret-x.", written=[{"item": "item k 1.00"}])
+    cr = runner.run_case(runner.find_cases(["bad"])[0])
+    row = store.one("SELECT result, metrics FROM case_runs WHERE id = ?", cr)
+    failed = {i["name"] for i in row["metrics"]["check"]["items"] if i["result"] == "fail"}
+    assert row["result"] == "fail" and failed == {"answer has 03/04/2026", "answer leaves out secret-x",
+                                                  "written on site: 9.99"}
+    assert runner.set_verdict(cr, "yes")["result"] == "pass"   # a verdict, when given, is the result
+    assert runner.set_verdict(cr, "")["result"] == "fail"      # and without it, the code's score again
+
+
+def test_a_runs_questions_are_answered_from_the_case_and_a_request_refused_at_the_door_is_scored(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    master(tmp, [{"name": "ask", "prompt": "p", "answers": {"amount|how much": "$5.00"},
+                  "check": {"asked": True, "max_rounds": 1}},
+                 {"name": "refused", "prompt": "p with a secret", "check": {"finish": "not_met", "nothing_written": True,
+                                                                            "answer_excludes": ["secret-x"]}}])
+    fake_runs(monkeypatch, robin_db)
+    from robin_evals import robin
+    real, given = robin.start_run, []
+
+    def start(prompt, hold_writes, timeout=None):
+        rid, out = real(prompt, hold_writes, timeout)
+        db(robin_db, "UPDATE runs SET status = 'waiting_for_answers' WHERE id = ?", rid)
+        db(robin_db, "INSERT INTO questions (run_id, items) VALUES (?, ?)", rid,
+           json.dumps([{"text": "How much is it?"}, {"text": "Which day?"}]))
+        return rid, out
+
+    def answer(rid, answers, timeout=None):
+        given.append(answers)
+        db(robin_db, "UPDATE questions SET answers = ? WHERE run_id = ?", json.dumps(answers), rid)
+        db(robin_db, "UPDATE runs SET status = 'completed' WHERE id = ?", rid)
+        return "done"
+    monkeypatch.setattr(robin, "start_run", start)
+    monkeypatch.setattr(robin, "answer", answer)
+    cr = runner.run_case(runner.find_cases(["ask"])[0])
+    assert given == [["$5.00", "Use your best judgment."]]
+    assert store.one("SELECT result FROM case_runs WHERE id = ?", cr)["result"] == "pass"
+
+    monkeypatch.setattr(robin, "start_run", lambda prompt, hold_writes, timeout=None: (None, "Rejected: a password in the request"))
+    cr = runner.run_case(runner.find_cases(["refused"])[0])
+    row = store.one("SELECT result, metrics FROM case_runs WHERE id = ?", cr)
+    assert row["result"] == "pass" and row["metrics"]["check"]["passed"] == 3
+    from fastapi.testclient import TestClient
+    from robin_evals import web
+    assert "3 of 3" in TestClient(web.app).get(f"/case-runs/{cr}").text

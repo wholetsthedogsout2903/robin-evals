@@ -8,7 +8,7 @@
 <div class="table-wrap"><table><thead><tr><th>Case</th>{% for sr in suite_runs %}<th><a href="/suite-runs/{{ sr.id }}">{{ sr.started_at|dt }}</a><br><small><code>{{ sr.robin_commit }}</code>{% if sr.label %} · {{ sr.label }}{% endif %}</small></th>{% endfor %}</tr></thead><tbody>
 {% for g in grid %}<tr><td><a href="/cases/{{ g.case }}">{{ g.case }}</a></td>
 {% for cr in g.cells %}<td class="cell">{% if cr %}{% set m = cr.metrics or {} %}<a href="/case-runs/{{ cr.id }}"><span class="pill r-{{ cr.result or 'not_run' }}">{{ (cr.result or 'not run')|replace('_', ' ') }}</span></a><br>
-<small>{% if m.path %}path {{ m.path.in_order }}/{{ m.path.total }} · {% endif %}{{ m.browser_steps if m.browser_steps is defined else '–' }} actions, {{ m.repeated_steps if m.repeated_steps is defined else '–' }} repeated<br>{{ m|value('tokens')|show('tokens') }} · {{ m|value('minutes')|show('minutes') }} min</small>{% else %}<small class="muted">–</small>{% endif %}</td>{% endfor %}</tr>{% endfor %}
+<small>{% if m.check %}checks {{ m.check.passed }}/{{ m.check.total }} · {% endif %}{% if m.path %}path {{ m.path.in_order }}/{{ m.path.total }} · {% endif %}{% if m.steps_path %}steps {{ m.steps_path.in_order }}/{{ m.steps_path.total }} · {% endif %}{{ m.browser_steps if m.browser_steps is defined else '–' }} actions, {{ m.repeated_steps if m.repeated_steps is defined else '–' }} repeated<br>{{ m|value('tokens')|show('tokens') }} · {{ m|value('minutes')|show('minutes') }} min</small>{% else %}<small class="muted">–</small>{% endif %}</td>{% endfor %}</tr>{% endfor %}
 </tbody></table></div>
 
 <h2>Over time</h2>

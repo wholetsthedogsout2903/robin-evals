@@ -14,7 +14,8 @@
   <div class="stat{{ ' hot' if counts.awaiting }}"><span class="number">{{ counts.awaiting }}</span><span class="label">Awaiting your verdict</span></div>
 </div>
 {% if case.path %}<h2>Path</h2><p class="muted small">What a right run reaches, in order (a group in brackets in any order), scored from each run's log.</p>
-<ol class="milestones">{% for item in case.path %}<li>{% if item is string %}<code>{{ item }}</code>{% else %}[ {% for x in item %}<code>{{ x }}</code>{% if not loop.last %} · {% endif %}{% endfor %} ]{% endif %}</li>{% endfor %}</ol>{% endif %}
+{% macro ms(item) %}{% if item is string %}<code>{{ item }}</code>{% elif item is mapping %}<code>{{ item.milestone }}</code>, by these steps of its own:<ol>{% for x in item.steps %}<li>{{ ms(x) }}</li>{% endfor %}</ol>{% else %}[ {% for x in item %}{{ ms(x) }}{% if not loop.last %} · {% endif %}{% endfor %} ]{% endif %}{% endmacro %}
+<ol class="milestones">{% for item in case.path %}<li>{{ ms(item) }}</li>{% endfor %}</ol>{% endif %}
 {% if rows %}<h2>Over time</h2><p class="muted small">Each case run of this case, oldest on the left. Hover a point for its value; click to open the run.</p>
 <div class="charts">{% for t in timeline %}<div class="chart-card"><h3>{{ t.title }}</h3><p class="note">{{ t.note }}</p>{{ t.svg|safe }}</div>{% endfor %}</div>{% endif %}
 <h2>Case runs</h2>

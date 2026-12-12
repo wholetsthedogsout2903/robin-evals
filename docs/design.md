@@ -154,8 +154,18 @@ click, pick, type, download, submit) or `<subagent type>: done`; a nested list i
 one form's fields. Code scores it from the run's log: each browser action (its page and the element it acted on),
 each download, each subagent's end. A milestone is reached in order, out of order, missed, or held (the final
 submit, when writes are held). The score is how many were reached in order, and the first that wasn't is where the
-run went wrong. Every run, with a path or not, also gets its browser waste: actions, failed actions, actions
+run went wrong. A subagent's end can carry the steps it takes itself (`{milestone: 'site-reader: done "..."',
+steps: [...]}`): the end counts, and each step counts only when that subagent took it, so a reader that ended done
+on someone else's clicks doesn't get them (2026-12-12). Every run, with a path or not, also gets its browser waste: actions, failed actions, actions
 repeating one of the same subagent's last four, and loop warnings.
+
+The path is scored a second time against the **steps to use** (2026-12-12): each site-reader and site-editor ends by
+reporting the steps a later run should take for its goal, and robin-main keeps only the ones it really took, each
+with its page. Strung together in the order the subagents ended, they're scored against the case's browser
+milestones (open, click, pick, type, submit) the same way. The two scores differ when a run got there by a long way
+round but reports the short way (the steps score higher), or reports steps that skip what it really needed (lower).
+Each run also shows how many steps were reported, how many no milestone names, and how many code left out as never
+taken.
 
 The **timeline** is one small chart per number, runs in time order: on a case's page, every run of it; on a
 suite's page (`/suites/<name>`), each suite run as a column, named by its date and robin-main's commit (a `+` when

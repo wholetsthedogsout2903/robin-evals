@@ -3,23 +3,20 @@
 {% set passing = judged|selectattr('history.0.result', 'equalto', 'pass')|list %}
 <p class="eyebrow">Workflow evals</p>
 <h1>Is Robin's work right?</h1>
-<p class="lede">Each case is one real job, run by robin-main's coordinator with writes held. You read the final result and say yes or no.</p>
+<p class="lede">Each case is one real job, run by robin-main's coordinator, its writes going only to the test property. Code scores what it can; your yes or no is for the rest.</p>
 
 <div class="stats">
-  <div class="stat{{ ' hot' if waiting }}"><span class="number">{{ waiting|length }}</span><span class="label">Waiting for your verdict</span></div>
   <div class="stat"><span class="number">{{ passing|length }}<span class="muted" style="font-size:1.3rem"> / {{ cases|length }}</span></span><span class="label">Cases passing on their latest run</span></div>
   <div class="stat"><span class="number">{{ cases|length - judged|length }}</span><span class="label">Cases never run</span></div>
+  <div class="stat{{ ' hot' if waiting }}"><span class="number">{{ waiting|length }}</span><span class="label">Waiting for your verdict</span></div>
 </div>
 
-<h2>Waiting for your verdict ({{ waiting|length }})</h2>
-{% if waiting %}<div class="waiting">{% for r in waiting %}{% set m = r.metrics or {} %}
-<a class="item" href="/case-runs/{{ r.id }}">
-  <div><strong>{{ r.case_name }}</strong> <span class="muted small">· {{ r.id }}</span>
-    <div class="muted">“{{ r.prompt }}”</div>
-    <div class="meta">{{ r.started_at|dt }}{% if r.label %} · {{ r.label }}{% endif %}{% if m.get('seconds') %} · {{ (m.seconds / 60)|round|int }} min{% endif %}{% if m.get('tokens') %} · {{ m.tokens|num }} tokens{% endif %} · {{ m.get('writes', 0) }} written, {{ m.get('held', 0) }} held</div></div>
-  <span class="button">Judge it →</span>
-</a>{% endfor %}</div>
-{% else %}<p class="muted">Nothing waiting. Run a case with <code>uv run robin-evals run CASE</code>.</p>{% endif %}
+<h2>Suites over time</h2>
+<p>{% for sp in suites %}<a href="/suites/{{ sp.name }}">{{ sp.name }}</a> <span class="muted small">{{ sp.description or '' }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% if suite_runs %}<h2>Suite runs</h2>
+<div class="table-wrap"><table><thead><tr><th>Suite run</th><th>Suite</th><th>Started</th><th>Label</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Awaiting</th><th>robin-main</th></tr></thead><tbody>
+{% for sr in suite_runs %}<tr><td><a href="/suite-runs/{{ sr.id }}">{{ sr.id }}</a></td><td>{{ sr.suite }}</td><td>{{ sr.started_at|dt }}</td><td>{{ sr.label or '' }}</td>
+<td class="num">{{ sr.counts.pass }}</td><td class="num">{{ sr.counts.fail }}</td><td class="num">{{ sr.counts.awaiting }}</td><td><code>{{ sr.robin_commit }}</code></td></tr>{% endfor %}</tbody></table></div>{% endif %}
 
 <h2>Cases</h2>
 <div class="grid2">{% for c in cases %}{% set last = c.history[0] if c.history else None %}
@@ -32,10 +29,14 @@
 </div>{% endfor %}</div>
 <p class="muted small" style="margin-top:14px">Run one: <code>uv run robin-evals run CASE</code> · every case: <code>uv run robin-evals run --suite workflows --label "…"</code></p>
 
-<h2>Suites over time</h2>
-<p>{% for sp in suites %}<a href="/suites/{{ sp.name }}">{{ sp.name }}</a> <span class="muted small">{{ sp.description or '' }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</p>
-{% if suite_runs %}<h2>Suite runs</h2>
-<div class="table-wrap"><table><thead><tr><th>Suite run</th><th>Suite</th><th>Started</th><th>Label</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Awaiting</th><th>robin-main</th></tr></thead><tbody>
-{% for sr in suite_runs %}<tr><td><a href="/suite-runs/{{ sr.id }}">{{ sr.id }}</a></td><td>{{ sr.suite }}</td><td>{{ sr.started_at|dt }}</td><td>{{ sr.label or '' }}</td>
-<td class="num">{{ sr.counts.pass }}</td><td class="num">{{ sr.counts.fail }}</td><td class="num">{{ sr.counts.awaiting }}</td><td><code>{{ sr.robin_commit }}</code></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+
+<h2>Waiting for your verdict ({{ waiting|length }})</h2>
+{% if waiting %}<div class="waiting">{% for r in waiting %}{% set m = r.metrics or {} %}
+<a class="item" href="/case-runs/{{ r.id }}">
+  <div><strong>{{ r.case_name }}</strong> <span class="muted small">· {{ r.id }}</span>
+    <div class="muted">“{{ r.prompt }}”</div>
+    <div class="meta">{{ r.started_at|dt }}{% if r.label %} · {{ r.label }}{% endif %}{% if m.get('seconds') %} · {{ (m.seconds / 60)|round|int }} min{% endif %}{% if m.get('tokens') %} · {{ m.tokens|num }} tokens{% endif %} · {{ m.get('writes', 0) }} written, {{ m.get('held', 0) }} held</div></div>
+  <span class="button">Judge it →</span>
+</a>{% endfor %}</div>
+{% else %}<p class="muted">Nothing waiting. Run a case with <code>uv run robin-evals run CASE</code>.</p>{% endif %}
 {% endblock %}

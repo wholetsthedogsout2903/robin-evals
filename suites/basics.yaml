@@ -1,0 +1,5 @@
+# Basic abilities on the real sites, each scored by code against true values (masters/basics.yaml). Run after a
+# change to robin-main to see accuracy and cost move; verdicts are optional.
+master: basics
+description: basic abilities on the real sites, scored by code; live writes on the test property
+all: true
