@@ -4,3 +4,11 @@ data/
 __pycache__/
 *.pyc
 .pytest_cache/
+# Secrets and local run output: never pushed
+.env
+.env.*
+*.log
+logs/
+*.sqlite3
+*.db
+.DS_Store

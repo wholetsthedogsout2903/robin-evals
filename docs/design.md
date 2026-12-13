@@ -235,7 +235,9 @@ Environment: `ROBIN_MAIN_DIR` (default `../robin-main`), `ROBIN_URL` (default `h
 `ROBIN_EVALS_DATA` (default `data/`), `ROBIN_EVALS_DB`, `ROBIN_EVALS_USER` (default `admin`),
 `ROBIN_EVALS_RUN_TIMEOUT` (default 3600 seconds).
 
-Runs go one after another: robin-main runs one browser per agent.
+Runs go one after another: robin-main runs one browser per agent. A case's page (and each of its case runs') has a **Rerun this case** button: it starts `robin-evals run CASE
+--label "rerun from the dashboard"` in a process of its own (output in `data/reruns/`), and stays off while another case
+run or suite run is going.
 
 ## Decisions
 

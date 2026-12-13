@@ -6,7 +6,8 @@
 {% if mode == 'live' %}<span class="muted small">only to {{ case.test_accounts|join(', ') }}</span>{% else %}<span class="muted small">act subagents stop at the final submit</span>{% endif %}</div>
 {% if case.uploads %}<p class="muted small">Uploads: {% for u in case.uploads %}<code>{{ u.name }}</code>{% if u.holdout %}: the newest {{ ((u.holdout.share or 0.2) * 100)|round|int }}% of the latest {{ u.holdout['from'].site }} export, without {{ u.holdout.labels|join(', ') }}; scored against their true values{% endif %} {% endfor %}</p>{% endif %}
 {% if case.expect %}<div class="callout"><h3 style="margin-top:0">A right result</h3>{{ case.expect }}</div>{% endif %}
-{% if case.why %}<p class="muted small">{{ case.why }}</p>{% endif %}{% else %}<h1>{{ name }}</h1><p class="muted">No longer in the master.</p>{% endif %}
+{% if case.why %}<p class="muted small">{{ case.why }}</p>{% endif %}
+{% include "_rerun.html" %}{% else %}<h1>{{ name }}</h1><p class="muted">No longer in the master.</p>{% endif %}
 
 <div class="stats">
   <div class="stat"><span class="number">{{ counts.pass }}</span><span class="label">Pass</span></div>

@@ -229,6 +229,47 @@ def test_the_dashboard_shows_the_result_and_takes_a_verdict_only_from_its_own_pa
     assert c.get("/cases/a").status_code == 200
 
 
+def test_a_case_is_rerun_from_its_page_in_the_background_one_run_at_a_time(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    import subprocess
+    from fastapi.testclient import TestClient
+    from robin_evals import web
+    master(tmp, [{"name": "a", "prompt": "do a"}, {"name": "b", "prompt": "do b"}])
+    spawned = []
+
+    class Proc:
+        def __init__(self, cmd, **kw):
+            spawned.append({"cmd": cmd, **kw})
+            self.done = False
+
+        def poll(self):
+            return 0 if self.done else None
+    monkeypatch.setattr(subprocess, "Popen", Proc)
+    monkeypatch.setattr(runner, "_rerun", None)
+    c = TestClient(web.app)
+    assert "Rerun this case" in c.get("/cases/a").text
+    assert c.post("/cases/a/rerun", headers={"origin": "http://evil.example"}).status_code == 403
+    assert c.post("/cases/nope/rerun", headers={"origin": "http://testserver"}).status_code == 404
+    r = c.post("/cases/a/rerun", headers={"origin": "http://testserver"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/cases/a?rerun=started"
+    assert spawned[0]["cmd"][-4:] == ["run", "a", "--label", runner.RERUN_LABEL] and spawned[0]["start_new_session"]
+    # A second click before the process has stored its case run is refused, and the other case waits too
+    assert c.post("/cases/a/rerun", headers={"origin": "http://testserver"}).status_code == 409
+    assert "Waiting on rerun starting of a" in c.get("/cases/b").text
+    # Once the case run is stored and going, its page names it; when it has ended, a rerun can start again
+    runner._rerun["proc"].done = True
+    store.execute("INSERT INTO case_runs (id, case_name, status, started_at) VALUES ('cr1', 'a', 'running', ?)",
+                  time.time())
+    assert 'A run of this case is going: <a href="/case-runs/cr1">' in c.get("/cases/a").text
+    assert c.post("/cases/b/rerun", headers={"origin": "http://testserver"}).status_code == 409
+    store.execute("UPDATE case_runs SET status = 'ended' WHERE id = 'cr1'")
+    assert c.post("/cases/b/rerun", headers={"origin": "http://testserver"}, follow_redirects=False).status_code == 303
+    # A row a dead process left 'running' long ago doesn't block forever
+    runner._rerun["proc"].done = True
+    store.execute("UPDATE case_runs SET status = 'running', started_at = 0 WHERE id = 'cr1'")
+    assert runner.in_progress() is None
+
+
 def test_the_result_shows_the_page_each_browser_subagent_ended_on_writers_first(env, monkeypatch):
     tmp, robin_db, runner, store = env
     from fastapi.testclient import TestClient

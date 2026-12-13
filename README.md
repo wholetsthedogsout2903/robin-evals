@@ -10,7 +10,7 @@ uv sync
 uv run robin-evals cases                            # the cases
 uv run robin-evals run water-bills-northville       # one case run
 uv run robin-evals run --suite workflows            # every case, one after another (about 2 hours)
-uv run robin-evals serve                            # the dashboard: http://127.0.0.1:8010
+uv run robin-evals serve                            # the dashboard: http://127.0.0.1:8010 (a case's page can rerun it)
 uv run robin-evals verdict CASE_RUN yes --note "…"  # or give a verdict from the terminal
 ```
 

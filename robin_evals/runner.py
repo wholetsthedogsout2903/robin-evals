@@ -8,6 +8,8 @@ import csv
 import io
 import json
 import re
+import subprocess
+import sys
 import time
 import uuid
 from collections import defaultdict
@@ -165,6 +167,54 @@ def run_cases(cases: list[dict], master: str | None = None, label: str = "", sui
             log(f"{cr}  {case['name']}: {row['status']}" + (f" (robin run {row['run_id']})" if row["run_id"] else ""))
             ids.append(cr)
     return ids
+
+
+# --- a rerun started from the dashboard ---------------------------------------------------------------------------
+#
+# One case, run again as a new case run by the CLI in a process of its own, so it outlives the page and the server.
+# Runs go one after another (robin-main runs one browser per agent), so none starts while another case run or suite
+# run is going. A row left 'running' by a process that died stops blocking after the longest a run could take.
+
+RERUN_LABEL = "rerun from the dashboard"
+_rerun = None   # the dashboard's own rerun process, so a second click before its case run is stored is refused too
+
+
+def in_progress() -> dict | None:
+    """The case run (or suite run) going now, if any: {"kind", "id", "case_name", "started_at"}."""
+    longest = config.RUN_TIMEOUT * (MAX_ANSWER_ROUNDS + 1) + 600
+    now = time.time()
+    cr = store.one("SELECT id, case_name, started_at FROM case_runs WHERE status IN ('preparing', 'running') "
+                   "AND started_at > ? ORDER BY started_at DESC LIMIT 1", now - longest)
+    if cr:
+        return {"kind": "case run", **cr}
+    sr = store.one("SELECT id, suite, cases_total, started_at FROM suite_runs WHERE status = 'running' "
+                   "ORDER BY started_at DESC LIMIT 1")
+    if sr and sr["started_at"] > now - longest * max(1, sr["cases_total"] or 1):
+        return {"kind": "suite run", "id": sr["id"], "case_name": None, "suite": sr["suite"],
+                "started_at": sr["started_at"]}
+    if _rerun is not None and _rerun["proc"].poll() is None:
+        return {"kind": "rerun starting", "id": None, "case_name": _rerun["case"], "started_at": _rerun["at"]}
+    return None
+
+
+def start_rerun(case_name: str, master: str | None = None) -> Path:
+    """Starts one new case run of a case, in the background, through the CLI. Returns the file its output goes to.
+    Raises ValueError for a case not in the master (or a live one without test accounts), RuntimeError while another
+    run is going."""
+    global _rerun
+    writes_mode(find_cases([case_name], master)[0])
+    busy = in_progress()
+    if busy:
+        raise RuntimeError(" ".join(filter(None, [busy["kind"], busy["id"], "is still going; runs go one after another"])))
+    logs = config.DATA_DIR / "reruns"
+    logs.mkdir(parents=True, exist_ok=True)
+    out = logs / f"{time.strftime('%Y%m%d-%H%M%S')}-{case_name}.log"
+    cmd = [sys.executable, "-m", "robin_evals.cli", "run", case_name, "--label", RERUN_LABEL]
+    with out.open("w") as f:
+        proc = subprocess.Popen(cmd, cwd=config.ROOT, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                start_new_session=True)
+    _rerun = {"proc": proc, "case": case_name, "at": time.time(), "log": out}
+    return out
 
 
 def run_suite(suite: str, label: str = "", repeat: int = 1, log=print) -> str:

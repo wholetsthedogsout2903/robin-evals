@@ -65,7 +65,8 @@ def case_run_page(request: Request, case_run_id: str):
         ref = runner.reference(cr["case_name"], cr["started_at"])
     nxt = store.one("SELECT id FROM case_runs WHERE result = 'awaiting' AND id != ? ORDER BY started_at DESC LIMIT 1",
                     cr["id"])
-    return page(request, "case_run.html", cr=cr, case=case, ref=ref, next_waiting=nxt)
+    return page(request, "case_run.html", cr=cr, case=case, ref=ref, next_waiting=nxt, busy=runner.in_progress(),
+                mode=runner.writes_mode(case) if case else "")
 
 
 def _same_origin(request: Request) -> bool:
@@ -110,7 +111,23 @@ def case_page(request: Request, case_name: str):
          "href": f"/case-runs/{r['id']}", "tip": f"{r['id']} · {(r['result'] or 'not run').replace('_', ' ')}"}
         for r in reversed(rows)])} for k, t, note in charts.METRICS]
     return page(request, "case.html", name=case_name, case=case or {}, rows=rows, counts=counts(rows),
-                mode=runner.writes_mode(case) if case else "", timeline=timeline)
+                mode=runner.writes_mode(case) if case else "", timeline=timeline, busy=runner.in_progress(),
+                started=request.query_params.get("rerun") == "started")
+
+
+@app.post("/cases/{case_name}/rerun")
+def rerun(request: Request, case_name: str):
+    """One new case run of this case, started in the background; back to the case's page, where it shows."""
+    if not _same_origin(request):
+        raise HTTPException(status_code=403, detail="Reruns start from this dashboard only")
+    store.init()
+    try:
+        runner.start_rerun(case_name)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return RedirectResponse(f"/cases/{case_name}?rerun=started", status_code=303)
 
 
 @app.get("/suites/{name}", response_class=HTMLResponse)

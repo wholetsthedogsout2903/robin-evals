@@ -9,6 +9,7 @@
   <p class="muted small">Started {{ cr.started_at|dt }}{% if cr.label %} · {{ cr.label }}{% endif %} · writes {{ cr.writes_mode }}
   · robin-main <code>{{ cr.robin_commit }}</code>{% if cr.run_id %} · run <a href="{{ robin_url }}/runs/{{ cr.run_id }}">{{ cr.run_id }} ↗</a>{% endif %}
   {% for u in (cr.prep or {}).get('uploads', []) %} · uploaded <code>{{ u.name }}</code>{% if u.rows %} ({{ u.rows }} rows, newest since {{ u.since }}, from {{ u.from }}){% endif %}{% endfor %}</p>
+  {% if case %}{% with name=cr.case_name %}{% include "_rerun.html" %}{% endwith %}{% endif %}
   {% if case.expect %}<div class="callout"><h3 style="margin-top:0">What you said a right result is</h3>{{ case.expect }}</div>{% endif %}
 
   {% if ref %}<div class="compare">

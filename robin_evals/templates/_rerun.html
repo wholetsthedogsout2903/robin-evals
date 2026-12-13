@@ -1,0 +1,10 @@
+{# Rerun one case: a new case run, started in the background. Needs: name, mode, busy; optional started. #}
+<div class="rerun row" style="margin:14px 0 4px;gap:12px;align-items:center">
+{% if busy %}<button type="button" disabled style="opacity:.45;cursor:not-allowed">Rerun this case</button>
+<span class="muted small">{% if busy.case_name == name %}{% if started %}Started. {% endif %}A run of this case is going{% if busy.id %}: <a href="/case-runs/{{ busy.id }}">{{ busy.id }}</a>{% endif %}, since {{ busy.started_at|dt }}. Reload to see it end.
+{% else %}Waiting on {{ busy.kind }} {% if busy.kind == 'case run' %}<a href="/case-runs/{{ busy.id }}">{{ busy.id }}</a> ({{ busy.case_name }}){% elif busy.kind == 'suite run' %}<a href="/suite-runs/{{ busy.id }}">{{ busy.id }}</a> ({{ busy.suite }}){% else %}of {{ busy.case_name }}{% endif %}, since {{ busy.started_at|dt }}: runs go one after another.{% endif %}</span>
+{% else %}<form method="post" action="/cases/{{ name }}/rerun" style="margin:0"
+  onsubmit="return confirm('Start a new case run of {{ name }}? It runs through robin-main\'s coordinator, writes {{ mode }}{% if mode == 'live' %} to the test accounts{% endif %}, and can take most of an hour.')">
+<button type="submit" class="secondary">Rerun this case</button></form>
+<span class="muted small">A new case run, labeled “rerun from the dashboard”; writes {{ mode }}.</span>{% endif %}
+</div>
