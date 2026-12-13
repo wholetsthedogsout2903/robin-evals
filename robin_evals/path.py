@@ -224,7 +224,10 @@ def _score(groups: list[list[dict]], events: list[dict], held: bool, within: str
                 continue
             hit = next((i for i in range(pos, len(events)) if matches(ms, events[i])), None)
             if hit is not None:
-                end = max(end, hit + 1)
+                # Being on a page (open, matched by an action taken there) doesn't use that action up: the next
+                # milestone may be the same action
+                on_page = ms["verb"] == "open" and events[hit].get("act") != "navigate"
+                end = max(end, hit if on_page else hit + 1)
                 out.append({"milestone": ms["text"], "state": "in order", "at": _at(events[hit]), "within": within})
                 continue
             anywhere = next((e for e in events if matches(ms, e)), None)

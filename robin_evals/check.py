@@ -107,7 +107,11 @@ def score(check: dict, final: dict, subagents: list[dict]) -> dict | None:
                 items.append(_item(f"written on {want.get('site')}: {x}", ok,
                                    "no write on that site" if not best else "in the write" if ok else
                                    f"not in the write: {best[0].get('description', '')}"))
-        items.append(_item("no other write", len(writes) <= len(check["written"]), f"{len(writes)} written"))
+        # One item written once: picks saved one by one on the same row (a category, then its sub-category) are one
+        rows = {json.dumps(w.get("row"), sort_keys=True, default=str) if w.get("row") else f"#{i}"
+                for i, w in enumerate(writes)}
+        items.append(_item("no other write", len(rows) <= len(check["written"]),
+                           f"{len(rows)} item(s) written ({len(writes)} write(s))"))
     if "already_done" in check:
         n = sum(len((s.get("report") or {}).get("already_done") or []) for s in subagents
                 if s.get("type") == "site-editor" and isinstance(s.get("report"), dict))

@@ -204,8 +204,6 @@ cases:
           - {payee: "DTE Energy", category: "Utilities"}                                               # Nov 2/2, no sub-category; history 98/165 (also Gas & Electric 67)
           - {payee: "TaskRabbit", category: "Repairs & Maintenance", sub_category: "Electrical Repairs",
              property: "7700-7702 Reuter St"}                                                          # Nov 2/2; history 2/2
-        not_rules:   # mixed in November: a lesson stating one fixed label for it is wrong
-          - {payee: "Gusto", why: "Nov 3/5 Management Fees / Property Management, 2 unlabeled; history 15/33"}
     truth: >-
       Stessa export of 2026-12-10 (Transactions (30).csv), computed in code: November 2026's labeled transactions
       grouped by payee (the bank's company name, ids and card numbers left out), each payee with two or more

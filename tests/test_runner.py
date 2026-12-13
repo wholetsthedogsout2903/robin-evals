@@ -479,3 +479,18 @@ def test_a_runs_questions_are_answered_from_the_case_and_a_request_refused_at_th
     from fastapi.testclient import TestClient
     from robin_evals import web
     assert "3 of 3" in TestClient(web.app).get(f"/case-runs/{cr}").text
+
+
+def test_being_on_a_page_doesnt_use_up_the_action_taken_there_and_picks_on_one_row_are_one_write():
+    from robin_evals import check, path
+    ev = lambda act, label, url: {"kind": "browser", "site": "www.site-a.test", "url": url, "act": act, "role": "",
+                                  "label": label, "typed": "", "to": "", "ok": True, "sub": "s", "step": 1}
+    events = [ev("click", "add", "www.site-a.test/list"), ev("click", "save", "www.site-a.test/list")]
+    sc = path._score(path.steps_of(['site-a: open "/list"', 'site-a: click "Add"', 'site-a: click "Save"']),
+                     events, False)
+    assert sc["in_order"] == 3
+    row = {"item": "x", "Category": "c"}
+    final = {"answer": "", "held": [], "questions": [], "writes": [
+        {"target": "site", "row": row, "description": "picked c"}, {"target": "site", "row": row, "description": "picked d"}]}
+    items = check.score({"written": [{"site": "site", "includes": []}]}, final, [])["items"]
+    assert items == [{"name": "no other write", "result": "pass", "found": "1 item(s) written (2 write(s))"}]
