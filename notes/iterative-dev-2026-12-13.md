@@ -48,6 +48,14 @@ after 3 runs with no progress.
   Portfolio"` (the property was already set). Neither is needed: trimmed to the transactions page and the two picks.
 - Its labels (Gusto TAX as Management Fees / Property Management) are a judgment the checks don't test; worth your
   look. With eval lessons hidden, each run now learns the business's labels afresh.
+- Run 1 (`a2ac1f3f`, run `b629c9ca54ab`): **checks 100%, steps 100%** (steps from 67%). **But it cleared a real
+  transaction's property**: the editor's third pick was "click on 'Linh's Portfolio' in the dropdown to see if it
+  deselects it", on a field that saves the moment it's picked, and the coordinator then called the blank property
+  "a portfolio-level expense". The glossary says every transaction gets a property. Transaction: 11/18/26 GUSTO TAX,
+  -$305.94, now Management Fees / Property Management with no property. **Your Stessa needs it set back.** No check
+  can say "property not blank" today (check.py matches text), so the case scores 100% anyway. Recommended prompt line
+  for the site-editor, not made here since no case fails on it: on a field that saves when picked, pick only the
+  row's values, never to try something out. 1.38M tokens, 8 minutes.
 
 ### stessa-add-transaction
 - No sub-category. The coordinator listed "All other rules" under not included, from the prompt's "Ignore all other
