@@ -554,3 +554,71 @@ def test_being_on_a_page_doesnt_use_up_the_action_taken_there_and_picks_on_one_r
         {"target": "site", "row": row, "description": "picked c"}, {"target": "site", "row": row, "description": "picked d"}]}
     items = check.score({"written": [{"site": "site", "includes": []}]}, final, [])["items"]
     assert items == [{"name": "no other write", "result": "pass", "found": "1 item(s) written (2 write(s))"}]
+
+
+def test_the_coordinators_own_decisions_are_checked_from_the_runs_log():
+    from robin_evals import check
+    sub = lambda ref, typ, status, site="", goal="g", ended=1.0, **kw: {
+        "ref": ref, "type": typ, "status": status, "ended_at": ended,
+        "brief": {"site_id": site, "goal": goal, **kw.pop("brief", {})}, "report": kw.pop("report", {})}
+    subs = [sub("site-reader-1", "site-reader", "done", "site-a", "read item k's bill"),
+            sub("site-editor-1", "site-editor", "refused", "site-b", "add item k"),
+            sub("checker-1", "checker", "done", brief={"stage": "finish"}, report={"gaps": [{"what": "no source"}]}),
+            sub("site-reader-2", "site-reader", "done", "site-a", "read item k's bill again"),
+            sub("checker-2", "checker", "done", brief={"stage": "finish"}, report={"gaps": []})]
+    final = {"turns": 4, "objective_parts": {
+        "each_item": [{"what": "The amount", "ref": "for $1"}, {"what": "Category and sub-category labels"}],
+        "not_included": [{"what": "The usual fee amount", "ref": "not the usual fee"}]}}
+    spec = {"parts": ["sub-category", "due date"], "left_out": ["usual fee"], "not_left_out": ["rules"],
+            "read": ["site-a"], "not_read": ["site-b", "site-c"], "refused": 0, "relaunched": 0,
+            "first_finish": True, "max_subagents": 3, "max_turns": 4}
+    got = {i["name"]: i["result"] for i in check.score({"coordinator": spec}, final, subs)["items"]}
+    assert got == {"objective has part: sub-category": "pass", "objective has part: due date": "fail",
+                   "objective leaves out: usual fee": "pass", "objective doesn't leave out: rules": "pass",
+                   "read site-a": "pass", "didn't read site-b": "pass", "didn't read site-c": "pass",
+                   "at most 0 brief(s) refused": "fail", "at most 0 relaunched": "fail",
+                   "first finish passed its check": "fail", "at most 3 subagent(s)": "pass",
+                   "at most 4 turn(s)": "pass"}
+
+
+def test_each_learner_is_graded_on_what_it_kept_against_truth_worked_out_from_the_export(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    from robin_evals import learned, robin
+    rows = ([{"Date": f"11/0{d}/2026", "Name": f"ORIG CO NAME:Vendor Alpha ORIG ID:12345{d}", "Category": "Cat A",
+              "Sub-Category": "Sub A"} for d in range(1, 4)]
+            + [{"Date": f"11/0{d}/2026", "Name": f"BRAVO SUPPLY {d}771", "Category": "Cat B", "Sub-Category": ""}
+               for d in range(1, 3)]
+            + [{"Date": "10/01/2026", "Name": "BRAVO SUPPLY 9", "Category": "Cat C", "Sub-Category": "Sub C"},
+               {"Date": "11/05/2026", "Name": "Zelle payment to Pat Quill JPM99x", "Category": "Cat D",
+                "Sub-Category": "Sub D"},
+               {"Date": "11/06/2026", "Name": "Zelle payment to Pat Quill JPM98y", "Category": "Cat D",
+                "Sub-Category": "Sub D"},
+               {"Date": "11/07/2026", "Name": "Charlie Co", "Category": "", "Sub-Category": ""}])
+    monkeypatch.setattr(learned, "export_rows", lambda spec: (rows, "export.csv"))
+    monkeypatch.setattr(robin, "subagents", lambda rid: [
+        {"ref": "learner-1", "type": "learner", "status": "done"}, {"ref": "learner-2", "type": "learner",
+                                                                    "status": "done"}])
+    monkeypatch.setattr(robin, "lessons", lambda rid: [
+        {"source": "learner-1", "lesson": "Vendor Alpha is always Cat A / Sub A"},
+        {"source": "learner-1", "lesson": "Bravo Supply is Cat B"},                 # mixed over the history: wrong
+        {"source": "learner-1", "lesson": "Pat Quill transfers are Cat D / Sub D (2/2)"},
+        {"source": "learner-2", "lesson": "Vendor Alpha -> Cat B"},                  # wrong label
+        {"source": "learner-2", "lesson": "Bravo Supply is usually Cat B, sometimes Cat C"},
+        {"source": "coordinator", "lesson": "Vendor Alpha -> Cat A / Sub A"}])       # not a learner's
+    spec = {"from": {}, "name": "Name", "labels": ["Category", "Sub-Category"],
+            "period": {"date": "Date", "from": "11/01/2026", "to": "11/30/2026"}, "precision": 0.9, "recall": 0.6}
+    g = learned.score(spec, "r1")
+    assert g["clear"] == 3
+    one, two = g["learners"]["learner-1"], g["learners"]["learner-2"]
+    # Bravo Supply is Cat B in the period (found), but not over the history, which the lesson doesn't hedge (wrong)
+    assert (one["kept"], one["judged"], one["right"], one["found"]) == (3, 3, 2, 3)
+    assert one["missed"] == [] and one["wrong"][0].startswith("bravo supply")
+    assert (two["kept"], two["judged"], two["right"], two["found"]) == (2, 2, 1, 1)
+    from robin_evals import check
+    items = {i["name"]: i["result"] for i in check.score({"learned": spec}, {"learned": g}, [])["items"]}
+    assert items == {"learner-1: lessons right at least 90%": "fail", "learner-1: clear rules found at least 60%": "pass",
+                     "learner-2: lessons right at least 90%": "fail", "learner-2: clear rules found at least 60%": "fail"}
+    assert learned.payee("ORIG CO NAME:Vendor Alpha ORIG ID:1234 DESC DATE:1101") == "vendor alpha"
+    assert learned.payee("AMAZON MKTPL*2B3C4D") == "amazon mktpl" and learned.payee("THE HOME DEPOT 2745") == "the home depot"
+    assert learned.named_in("Northville Township water", "northville twp u")
+    assert not learned.named_in("an interest deposit", "interest deposit")      # generic words name no payee

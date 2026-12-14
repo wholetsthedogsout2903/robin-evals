@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from robin_evals import check, config, path, robin, store
+from robin_evals import check, config, learned, path, robin, store
 
 BUDGET_MARGIN = 1.5    # a case run may use up to 1.5x the tokens and time of its cheapest run judged right
 SAMPLE_WRONG = 25      # wrong rows shown per label in a backtest
@@ -415,6 +415,7 @@ def final_result(run_id: str) -> dict:
     return {
         "status": run.get("status"), "stop_reason": run.get("stop_reason"), "stop_detail": run.get("stop_detail"),
         "objective": rep.get("objective"), "done_test": rep.get("done_test"),
+        "objective_parts": rep.get("objective_parts") or {}, "turns": robin.turns(run_id),
         "objective_met": rep.get("objective_met"), "partly_met": rep.get("partly_met"),
         "answer": rep.get("answer", ""), "left_for_later": rep.get("left_for_later", []),
         "sources": rep.get("sources", []), "kept_for_later": rep.get("kept_for_later", []),
@@ -495,6 +496,8 @@ def score_case_run(case_run_id: str, case: dict | None = None) -> dict:
         bt = backtest(cr["run_id"], cr["prep"] or {})
         if bt is not None:
             final["backtest"] = bt
+        if (case.get("check") or {}).get("learned"):
+            final["learned"] = learned.score(case["check"]["learned"], cr["run_id"])
         m = metrics(cr["run_id"], case, cr["writes_mode"] or "held")
         m["check"] = check.score(case.get("check") or {}, final, robin.subagents(cr["run_id"]))
         bud = budget(cr["case_name"], cr["started_at"], m)

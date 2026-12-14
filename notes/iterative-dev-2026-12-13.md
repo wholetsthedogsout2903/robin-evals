@@ -129,7 +129,7 @@ after 3 runs with no progress.
 3. check.py: a field check (`written: {field: Property, not_empty: true}` or "unchanged") so a cleared value fails.
 4. Hand the requester's words to write subagents, so an editor doesn't stop on "already done" the request overrides.
 
-### Grading the coordinator and each learner run (asked 2026-12-13; a design for review, nothing built)
+### Grading the coordinator and each learner run (asked 2026-12-13; a design for review, built in `grading-2026-12-14.md`)
 
 **The coordinator**, apart from whether the subagents got the job done. Scored by code from the run's log, as a
 `coordinator` part of any case's check, plus a few cases built to test one decision:

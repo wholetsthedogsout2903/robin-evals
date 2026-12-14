@@ -33,6 +33,8 @@ isn't a job and isn't a case. Those are robin-main's own unit tests and sandbox 
 | dte-latest-bill | The latest DTE bill, amount and due date | none (it only reads) |
 
 `masters/basics.yaml` (suite `basics`) has smaller cases, one skill on one site each; it isn't checked by you yet.
+Its Coordinate and Learn cases (2026-12-14) grade the coordinator's own decisions and each learner's lessons (see
+[The check](#the-check)).
 Earlier cases (Northville and Marywood water bills, the upload backtest, texts, the rental certificate) are commented
 out or in git history.
 
@@ -85,7 +87,8 @@ flowchart LR
   subgraph robin["robin-main (the app)"]
     cli["bta co run [--hold-writes]<br/>bta co answer · bta files add"]
     co["coordinator and subagents"]
-    db[("data/bta.sqlite3<br/>runs, subagents, writes,<br/>coordinator_turns, questions, files")]
+    db[("data/bta.sqlite3<br/>runs, subagents, writes,<br/>coordinator_turns, questions, files, lessons")]
+    fstore[("file store<br/>site exports a run downloaded")]
     ui["run pages :8000"]
   end
   sites(["Real sites<br/>Apartments.com, Stessa, BS&amp;A, DTE"])
@@ -93,8 +96,10 @@ flowchart LR
   cases --> runner
   runner -- "upload, then run (subprocess)" --> cli --> co --> sites
   co --> db
+  co --> fstore
   runner --> truth
   runner -- "read-only" --> db
+  runner -- "read-only: the newest export,<br/>truth for grading learners" --> fstore
   runner --> results
   dash --> results
   dash -. "links" .-> ui
@@ -123,6 +128,10 @@ sequenceDiagram
     E->>R: bta co answer (the case's answers)
   end
   E->>DB: read the run's log
+  opt the check has learned
+    E->>DB: each learner's kept lessons, the site's newest export
+    E->>E: truth worked out from the export, each learner graded
+  end
   E->>S: final result, score (the share of checks that pass), path (log and reported steps), waste, cost
   E->>S: result: scored, or awaiting with no check (waiting while the run waits for answers)
   opt you judge
@@ -136,9 +145,10 @@ sequenceDiagram
 | Master | `masters/<area>.yaml` | Every case once: name, prompt, writes (held or live), uploads, path, check, answers, expect, timeout, why |
 | Suites | `suites/<name>.yaml` | `master`, then `cases` or `all: true`, less `exclude` |
 | Runner | `robin_evals/runner.py` | A case run: its uploads made and added, the run started, its questions answered, its final result, score, backtest and cost summed up; verdicts; the reference (last run judged right) and the budget |
-| Check | `robin_evals/check.py` | Each check item, pass or fail, with what was found |
+| Check | `robin_evals/check.py` | Each check item, pass or fail, with what was found, the coordinator's decisions among them |
+| Learned | `robin_evals/learned.py` | Each learner's kept lessons graded against truth worked out from the business's newest export: precision and recall |
 | Path | `robin_evals/path.py` | The path against the run's log and against the steps to use it reports |
-| robin-main access | `robin_evals/robin.py` | Starts a run and adds a file through the CLI; reads runs, subagents, writes, turns, questions and files read-only |
+| robin-main access | `robin_evals/robin.py` | Starts a run and adds a file through the CLI; reads runs, subagents, writes, turns, questions, files, lessons and a site's newest download read-only |
 | Results | `robin_evals/store.py` | `suite_runs` and `case_runs` |
 | Dashboard | `robin_evals/web.py`, `templates/` | Every page leads with the score over time (2026-12-13): home (each suite's average score over time, then suite runs, every case's latest runs, waiting for your verdict last), one case run (its case's score over time, its result beside the last one judged right, your yes or no), one case (its metrics over time, the score first, then its history), one suite (one metric over time per case, the score by default), one suite run (its suite's average score over time) |
 | CLI | `robin_evals/cli.py` | `cases`, `suites`, `run`, `score`, `verdict`, `serve` |
@@ -147,13 +157,15 @@ sequenceDiagram
 
 What the dashboard shows for a case run, all from the run's log:
 
-- whether the objective was met, the objective and test for done the coordinator set, its answer, and what's left
-  for later;
+- whether the objective was met, the objective and test for done the coordinator set (and its parts: goal, items,
+  each item's parts, not included), its answer, and what's left for later;
 - **written**: each write with its permission, row, whether it was verified, and what the page showed;
 - **held**: each write that stopped at the final submit, with its row and the past item it follows (and where that
   was found);
 - what it kept for later runs (lessons, facts), the files it saved or made, the questions it asked;
 - for the backtest, its accuracy per label and the wrong rows;
+- for a case with `learned`, each learner's grade: rules judged and right, clear rules found, the wrong and missed
+  ones;
 - cost: tokens, minutes, coordinator turns, subagents by how they ended, briefs refused.
 
 ## The path, and the timeline
@@ -190,6 +202,30 @@ holding the most of the given texts, plus one item for no other write, counted b
 row are one), `already_done`, `asked`, `max_rounds`, `labels` (a backtest's share right) and `lessons` (rules found
 in what the run kept, its learners' findings or its answer; not-rules every mention of which hedges). Its score is
 the share of items that pass.
+
+**`coordinator`** (2026-12-14) scores the coordinator's own decisions from the run's log, apart from whether the
+subagents got the job done:
+
+| Field | Item | From |
+|---|---|---|
+| `parts`, `left_out`, `not_left_out` | the objective has a part; leaves one out; doesn't leave one out | the objective's parts and its not-included list |
+| `read`, `not_read` | read a site; didn't | subagents' sites |
+| `refused`, `relaunched` | at most n briefs refused by code; at most n sent again for the same goal (same type and site, goals 0.8 alike over the shorter) | subagents |
+| `first_finish` | the first finish passed its check | the first finish checker's gaps |
+| `max_subagents`, `max_turns` | at most n subagents (checkers not counted); at most n coordinator turns | subagents, turns |
+
+**`learned`** (2026-12-14) grades each learner subagent on the lessons it kept, against truth worked out by code from
+the business's own labeled history (`from`: the newest file downloaded from a site; `name` and `labels`: its payee and
+label columns), not written by hand:
+- **precision**: of the rules its lessons state (a payee and its labels), the share that hold over the whole history:
+  the payee's usual labels, and either `holds` (0.8) or more of its rows have them, or the lesson says it varies
+  (mixed, usually, when, a stated rate). Payees with fewer than `clear.rows` rows aren't judged.
+- **recall**: of the payees with a clear rule in the `period` (`clear.rows` or more labeled rows, `clear.share` of them
+  one label), the share it kept a lesson for with those labels.
+
+Payees are read from bank lines without ids, card numbers and dates; a lesson names one when its non-generic words are
+close together (a short one maybe abbreviated, the channel such as Zelle optional), after label names are taken out.
+Each learner gets two items, `precision` and `recall` its thresholds; no learner is a failing item.
 
 A case can name `answers`: the harness answers each round of the run's questions with them through `bta co answer`
 (at most three rounds; a question they don't cover gets "Use your best judgment."). A case without them leaves a
@@ -247,6 +283,8 @@ run or suite run is going.
 | A test property with live writes (2026-12-12) | 1748 Wordsworth isn't a real tenancy, so writes to it can go through and be checked |
 | No test accounts or must-nots (2026-12-13) | Every live case writes to the test property its prompt names; a write the log didn't name it on failed a right run |
 | A backtest by upload (2026-12-08) | A customer may upload many things; it's the one case with true answers, scored by code |
+| The coordinator graded apart from the job (2026-12-14) | A run can get the job done after a refused brief, a relaunch or a dropped rule; those cost and show where judgment slipped |
+| Learner truth from the business's export, by code (2026-12-14) | Hand-written rules go stale and are a sample; the export is every labeled row, so a lesson is judged against all of it |
 | A separate repo, robin-main read-only, runs through its CLI | The run is exactly a user's run; evals change on their own schedule |
 | Dashboard local only (127.0.0.1, no sign-in); a verdict only from its own pages | It shows real data |
 | The skill cases' results kept apart | `data/results-skills-2026-12-05.sqlite3`, from the planner engine; not shown |
@@ -255,4 +293,8 @@ run or suite run is going.
 
 - The log can't prove a site kept a write after the page it showed right after.
 - A backtest's score is an upper bound (above).
+- `learned` reads the newest export when scored, so rescoring a past run later judges it against a newer history; a
+  closed period (`learn-stessa-october`) moves only if it's relabeled.
+- A one-word payee ("Chase") can match a lesson about something else; lessons aren't yet scored on held-out rows or
+  for how well their stated strength holds.
 - Repeated runs on Apartments.com and Stessa depend on their terms of use.

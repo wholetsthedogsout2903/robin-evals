@@ -94,6 +94,11 @@ def questions(run_id: str) -> list[dict]:
     return query("SELECT items, answers FROM questions WHERE run_id = ? ORDER BY id", run_id)
 
 
+def lessons(run_id: str) -> list[dict]:
+    """The lessons a run kept, by who kept them (a learner's ref, the coordinator), hidden or replaced ones too."""
+    return query("SELECT source, lesson FROM lessons WHERE run_id = ? ORDER BY created_at", run_id)
+
+
 def files(run_id: str) -> list[dict]:
     return query("SELECT name, path, size, origin, created_at FROM files WHERE run_id = ? ORDER BY created_at", run_id)
 

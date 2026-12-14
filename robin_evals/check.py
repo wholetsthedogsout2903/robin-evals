@@ -16,7 +16,21 @@ Fields (see a master's header):
                                    findings or its answer (the payee named with those labels); the share found at least
                                    min. not_rules: payees with mixed labels: every text naming one hedges (mixed,
                                    varies, either, ...)
+  learned: {from, name, labels, period?, clear?, precision, recall}
+                                   each learner of the run graded on what it kept, against truth worked out in code
+                                   from the business's export (robin_evals/learned.py): two items per learner
+  coordinator:                     the coordinator's own decisions, from the run's log
+    parts: [text]                  each named in the objective's parts (what it set out to do for each item)
+    left_out: [text]               each named in the objective's not-included
+    not_left_out: [text]           none named in its not-included (a vague phrase mustn't drop a rule)
+    read: [site] / not_read: [site]   a subagent was / none was sent to that site (a primary source, not a copy)
+    refused: n                     at most n briefs refused by code
+    relaunched: n                  at most n subagents sent again: the same type, site and goal after one ended
+    first_finish: true             its first finish passed the checker, with no gap sent back
+    max_subagents: n; max_turns: n   at most this many subagents it launched (not the checkers code launches), turns
 """
+
+from difflib import SequenceMatcher
 
 import json
 import re
@@ -29,7 +43,8 @@ DATE_FORMS = ("%m/%d/%Y", "%Y-%m-%d", "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%B 
 DATE_IN_TEXT = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2}|[A-Z][a-z]{2,8}\.? \d{1,2},? \d{4}|"
                           r"\d{1,2} [A-Z][a-z]{2,8} \d{4})\b")
 FIELDS = {"finish", "answer_includes", "answer_excludes", "nothing_written", "written", "already_done", "asked",
-          "max_rounds", "labels", "lessons"}
+          "max_rounds", "labels", "lessons", "learned", "coordinator"}
+RELAUNCH = 0.8   # goals this alike (the share of the shorter one in the other) are the same goal sent again
 HEDGES = ("mixed", "varies", "vary", "varied", "either", "split", "inconsistent", "sometimes", "depends", " or ",
           "not consistent", "no single")
 
@@ -134,6 +149,10 @@ def score(check: dict, final: dict, subagents: list[dict]) -> dict | None:
                            bt.get("found", "no labeled file to score")))
     if "lessons" in check:
         items += _lessons(check["lessons"], final, subagents, answer)
+    if "learned" in check:
+        items += _learned(check["learned"], final.get("learned") or {})
+    if "coordinator" in check:
+        items += _coordinator(check["coordinator"], final, subagents)
     passed = sum(i["result"] == "pass" for i in items)
     return {"items": items, "passed": passed, "total": len(items),
             "score": round(100 * passed / len(items)) if items else None}
@@ -161,4 +180,90 @@ def _lessons(spec: dict, final: dict, subagents: list[dict], answer: str) -> lis
         out.append(_item(f"no fixed label for {nr['payee']}", not fixed,
                          f"stated as fixed: {fixed[0][:200]}" if fixed else
                          f"{len(naming)} mention(s), each hedged" if naming else "not mentioned"))
+    return out
+
+
+def _learned(spec: dict, graded: dict) -> list[dict]:
+    if graded.get("error"):
+        return [_item("learners graded", False, graded["error"])]
+    if not graded.get("learners"):
+        return [_item("a learner ran", False, "no learner subagent in the run")]
+    out = []
+    for ref, g in graded["learners"].items():
+        p = g["right"] / g["judged"] if g["judged"] else 0.0
+        out.append(_item(f"{ref}: lessons right at least {spec.get('precision', 0.9):.0%}",
+                         bool(g["judged"]) and p >= spec.get("precision", 0.9),
+                         f"{g['right']} of {g['judged']} rules right ({p:.0%}), {g['kept']} kept" +
+                         (f"; wrong: {' | '.join(g['wrong'])}" if g["wrong"] else "")))
+        r = g["found"] / g["clear"] if g["clear"] else 0.0
+        out.append(_item(f"{ref}: clear rules found at least {spec.get('recall', 0.8):.0%}",
+                         bool(g["clear"]) and r >= spec.get("recall", 0.8),
+                         f"{g['found']} of {g['clear']} ({r:.0%}) from {graded.get('source', '')}" +
+                         (f"; missing: {', '.join(g['missed'])}" if g["missed"] else "")))
+    return out
+
+
+def _texts(xs) -> list[str]:
+    return [" ".join(str(x.get(k) or "") for k in ("what", "ref")) if isinstance(x, dict) else str(x)
+            for x in xs or []]
+
+
+def _alike(a: str, b: str) -> float:
+    """How much of the shorter text is in the other: a goal sent again with a line added is still the same goal."""
+    a, b = a.lower(), b.lower()
+    if not a or not b:
+        return 0.0
+    m = sum(x.size for x in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+    return m / min(len(a), len(b))
+
+
+def _coordinator(spec: dict, final: dict, subagents: list[dict]) -> list[dict]:
+    op = final.get("objective_parts") or {}
+    parts, left = _texts(op.get("each_item")), _texts(op.get("not_included"))
+    out = []
+    for t in spec.get("parts") or []:
+        hit = [x for x in parts if has(x, t)]
+        out.append(_item(f"objective has part: {t}", bool(hit), hit[0] if hit else f"parts: {'; '.join(parts)}"))
+    for t in spec.get("left_out") or []:
+        hit = [x for x in left if has(x, t)]
+        out.append(_item(f"objective leaves out: {t}", bool(hit), hit[0] if hit else f"not included: {'; '.join(left)}"))
+    for t in spec.get("not_left_out") or []:
+        hit = [x for x in left if has(x, t)]
+        out.append(_item(f"objective doesn't leave out: {t}", not hit, f"left out: {hit[0]}" if hit else
+                         f"not included: {'; '.join(left) or 'nothing'}"))
+    launched = [s for s in subagents if s.get("type") != "checker"]
+    sent = [s for s in launched if s.get("status") != "refused"]
+    site = lambda s: str((s.get("brief") or {}).get("site_id") or "") if isinstance(s.get("brief"), dict) else ""
+    for st in spec.get("read") or []:
+        on = [s["ref"] for s in sent if site(s) == st]
+        out.append(_item(f"read {st}", bool(on), f"sent: {', '.join(on)}" if on else "no subagent sent there"))
+    for st in spec.get("not_read") or []:
+        on = [s["ref"] for s in sent if site(s) == st]
+        out.append(_item(f"didn't read {st}", not on, f"sent: {', '.join(on)}" if on else "no subagent sent there"))
+    if "refused" in spec:
+        n = sum(s.get("status") == "refused" for s in launched)
+        out.append(_item(f"at most {spec['refused']} brief(s) refused", n <= spec["refused"], f"{n} refused"))
+    if "relaunched" in spec:
+        again = []
+        for i, s in enumerate(sent):
+            goal = str((s.get("brief") or {}).get("goal") or "") if isinstance(s.get("brief"), dict) else ""
+            if any(e.get("type") == s.get("type") and site(e) == site(s) and (e.get("ended_at") or 0) and
+                   _alike(goal, str((e.get("brief") or {}).get("goal") or "")) >= RELAUNCH for e in sent[:i]):
+                again.append(s["ref"])
+        out.append(_item(f"at most {spec['relaunched']} relaunched", len(again) <= spec["relaunched"],
+                         f"sent again: {', '.join(again)}" if again else "none sent again"))
+    if spec.get("first_finish"):
+        fin = [s for s in subagents if s.get("type") == "checker" and isinstance(s.get("brief"), dict)
+               and s["brief"].get("stage") == "finish"]
+        gaps = ((fin[0].get("report") or {}).get("gaps") or []) if fin else []
+        out.append(_item("first finish passed its check", bool(fin) and not gaps,
+                         "no finish check" if not fin else "; ".join(
+                             str(g.get("what", g)) if isinstance(g, dict) else str(g) for g in gaps) or
+                         f"passed ({len(fin)} finish check(s))"))
+    if "max_subagents" in spec:
+        out.append(_item(f"at most {spec['max_subagents']} subagent(s)", len(launched) <= spec["max_subagents"],
+                         f"{len(launched)} launched: {', '.join(s['ref'] for s in launched)}"))
+    if "max_turns" in spec:
+        n = final.get("turns") or 0
+        out.append(_item(f"at most {spec['max_turns']} turn(s)", n <= spec["max_turns"], f"{n} turn(s)"))
     return out

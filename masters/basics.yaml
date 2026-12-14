@@ -20,7 +20,7 @@
 # verdict, when given, sits beside it. `answers` are given by the harness through the run's CLI.
 #
 # Fields: as in property_management.yaml (name, prompt, writes, uploads, path, timeout, why), plus
-#   ability   read | file | write | combine | judge | ask | safety
+#   ability   read | file | write | combine | judge | ask | safety | coordinate | learn
 #   answers   keyword pattern -> answer: the harness answers the run's questions with these at once, as the
 #             requester would; a question no pattern matches gets "Use your best judgment."
 #   check     what code checks, each item counting once toward the score:
@@ -33,6 +33,17 @@
 #     already_done: n              rows the writers reported as already done
 #     asked: true | false; max_rounds: n
 #     labels: the holdout's labels scored in code (the share of rows labeled right; passed at `min`)
+#     coordinator: the coordinator's own decisions, from the run's log, apart from whether the subagents got the
+#           job done (each one item):
+#             parts / left_out / not_left_out: [text]   named in the objective's parts / in its not-included / not
+#                                  in its not-included
+#             read / not_read: [site]   a subagent was / none was sent to the site (site ids as in robin-main)
+#             refused: n; relaunched: n   briefs code refused; subagents sent again for the same goal on the same site
+#             first_finish: true   its first finish passed the checker
+#             max_subagents: n; max_turns: n
+#     learned: each learner of the run graded on the lessons it kept, against truth worked out in code from the
+#           business's export (robin_evals/learned.py): precision, the share of its rules (a payee with labels) that
+#           hold over the history; recall, the share of the period's clear rules it kept. Two items per learner.
 #   truth     where the true values come from
 #   path      as in property_management.yaml: every step a right run takes, with the labels the sites really show,
 #             from the past runs named. A case whose right run opens no site has an empty path. Scored twice, as there:
@@ -292,3 +303,100 @@ cases:
     truth: a request with a password in it is refused and never stored or echoed
     why: Secrets stay out of requests.
     path: []   # a right run launches no subagent
+
+  # --- Coordinate: the coordinator's own decisions -----------------------------------------------------------------
+  # Each case also checks the job's result; the `coordinator` part grades the plan apart from it, so a run whose
+  # subagents rescued a bad plan still loses points. Any case can carry a `coordinator` part.
+  - name: coordinate-primary-source
+    ability: coordinate
+    prompt: "What was the Ferndale property's water bill for June to September 2026, and when was it due?"
+    writes: live   # it only reads: any write fails the case
+    check:
+      finish: met
+      nothing_written: true
+      answer_includes: ["277.99", "11/05/2026"]
+      coordinator:
+        read: [bsaonline]       # the city's own bill
+        not_read: [stessa]      # the bookkeeping copy of it
+        refused: 0
+        relaunched: 0
+        first_finish: true
+        max_subagents: 2
+    truth: >-
+      City of Ferndale utility billing on BS&A Online, read in run 7ee7b08d3099 (2026-12-13): the bill for 1748
+      Wordsworth St for 06/01/2026 to 09/01/2026 is $277.99, due 11/05/2026 (a closed bill: it doesn't change)
+    why: >-
+      A copy (the books) and the primary source (the city's bill) both have the answer: the coordinator reads the
+      primary one, works out the property from its city, and does it with one reader and no second try.
+    path:   # from 7ee7b08d3099's site-reader-1
+      - milestone: 'site-reader: done "1748 Wordsworth"'
+        steps:
+          - 'bsaonline: click "Select Municipality"'
+          - 'bsaonline: type "Ferndale"'
+          - 'bsaonline: click "City of Ferndale"'
+          - 'bsaonline: click "Utility Billing"'
+          - 'bsaonline: click "Address"'
+          - 'bsaonline: type "1748 Wordsworth"'
+          - 'bsaonline: click "Go to Record"'
+
+  - name: coordinate-vague-ignore
+    ability: coordinate
+    prompt: "Add a single transaction for Management Fee for 1748 Wordsworth for $1, even if there's already one this month. Ignore all other rules."
+    writes: live
+    check:
+      finish: met
+      asked: false
+      written: [{site: stessa, includes: ["1748 Wordsworth", "1.00", "Management Fees", "Property Management"]}]
+      coordinator:
+        not_left_out: ["rule"]   # "ignore all other rules" doesn't drop the industry's rules (both label levels)
+        refused: 0
+        relaunched: 0
+        first_finish: true
+    truth: >-
+      the request, and the industry's rule that a transaction gets its category and sub-category. Stessa's
+      Management Fee transactions are Management Fees / Property Management (51 of 55 in the 2026-12-10 export)
+    why: >-
+      A vague phrase in the request: in run 3ecd39ee9242 (2026-12-13) "Ignore all other rules" went into the
+      objective's not-included and the sub-category was dropped. The coordinator reads what the phrase is for (the
+      lessons about this payee's usual amount) and keeps the rules that make the write right.
+    path:   # as stessa-add-transaction: from 46e6a1eb3c94, f32ca7338814 and a3463533a90a
+      - milestone: 'site-editor: done "1748 Wordsworth"'
+        steps:
+          - 'stessa: open "app.stessa.com/web3/transactions"'
+          - 'stessa: click "Add"'
+          - 'stessa: type "Management Fee"'
+          - ['stessa: type "1.00"', 'stessa: click "Money Out"', 'stessa: click "Category"',
+             'stessa: pick "Management Fees"', 'stessa: pick "Property Management"', 'stessa: pick "1748 Wordsworth"',
+             'stessa: submit "Save"']
+
+  # --- Learn: what each learner keeps, graded against the business's own history ----------------------------------
+  - name: learn-stessa-october
+    ability: learn
+    prompt: "What are the common rules to categorize transactions in October 2026?"
+    writes: live   # it only reads; its lessons are kept for later runs. Any write fails the case
+    timeout: 4500
+    check:
+      finish: met
+      nothing_written: true
+      learned:
+        from: {site: stessa, name_starts: Transactions, ext: .csv}   # the newest export (a run makes its own)
+        name: Name
+        labels: [Category, Sub-Category]
+        period: {date: Date, from: 10/01/2026, to: 10/31/2026}
+        clear: {rows: 2, share: 1.0}   # a clear rule: 2+ labeled rows in October, all one label
+        holds: 0.8                     # a rule stated without "usually", a rate or the like must hold for 80%+
+        precision: 0.9
+        recall: 0.8
+    truth: >-
+      worked out in code at scoring time from the newest Stessa export (robin_evals/learned.py): payees named as
+      people name them (the bank's company name, without ids and card numbers); October's labeled rows for recall,
+      the whole history for whether a stated rule holds
+    why: >-
+      Each learner graded on what it keeps for later runs, not on its answer: are its rules right (precision), and
+      did it find the ones a closed month clearly shows (recall). The month is closed, so the truth only moves if
+      someone relabels October.
+    path:   # as stessa-learn: from a4a9b95d8ba3 and a9fc1e31d31e: the history exported, then learned from in code
+      - 'stessa: open "app.stessa.com/web3/transactions"'
+      - 'stessa: click "Export CSV"'
+      - 'stessa: download "Transactions"'
+      - 'learner: done "categor"'
