@@ -299,14 +299,12 @@ cases:
     why: A signed-in utility site with several accounts under one login, the right one picked, its statement opened.
     check: {finish: met, nothing_written: true, answer_includes: ["Reuter"]}
     truth: the latest bill changes monthly; its amount and dates are left to your verdict
-    path:   # from 6f33d873cb98 (subtask 1), which reached the statement for the Wordsworth account
-      - milestone: 'site-reader: done "Reuter"'
+    path:   # from fa01d7fd5a51 (subtask 1), after DTE's site update: My Current Bill now sends to the maintenance page
+      - milestone: 'site-reader: done "Reuter"'      # signing in is robin-main's sign-in code, before the reader starts
         steps:
-          - 'dte: click "Sign In"'
-          - 'dte: open "billing/current-bill"'         # My Current Bill, which lists every account
-          - 'dte: click "Reuter"'                      # the account's block
-          - 'dte: click "View Billing Statement"'
-          - 'dte: open "pdf/bill"'                     # the statement, in a new tab
+          - 'dte: open "billing/payment-history"'      # My Account History, under Billing & Payment
+          - 'dte: pick'                                # the Reuter account: the list shows account numbers only
+          - 'dte: click "Statements"'                  # the statements table: amount, period and due date
 
   #- name: building-inspection-email
   #  prompt: "Draft an email to the city's building department asking to schedule a rental inspection for 932 Marywood"
