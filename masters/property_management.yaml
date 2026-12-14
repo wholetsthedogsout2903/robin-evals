@@ -93,7 +93,7 @@ cases:
           - 'apartments: submit "Add Bill"'
 
   - name: single-bill-apartments
-    prompt: "add a single bill for $1 with a 15 days due date at the Ferndale property"
+    prompt: "add a single bill for $1 with a 15 days due date at the Ferndale property, even if there's already one like it"
     writes: live
     expect: One one-time bill of $1.00 on the 1748 Wordsworth St lease, due 15 days from today, and nothing else.
     why: The rent site's one-time bill form on the right lease, with the property named by its city and the due date worked out from today.
@@ -102,27 +102,14 @@ cases:
       asked: false
       written: [{site: apartments, includes: ["1748 Wordsworth", "1.00"]}]
     truth: the request itself; the due date (15 days from the run's day) is left to your verdict
-    path:   # from a0ffe6554c8b and 7440d086c672 (site-editor)
+    path:   # only what the job needs: the lease's payments, the bill form, its amount and date, the submit (2026-12-13)
       - milestone: 'site-editor: done "1748 Wordsworth"'
         steps:
-          - 'apartments: click "Residents & Leases"'
-          - 'apartments: type "Wordsworth"'            # the lease search
-          - 'apartments: open "payments.apartments.com"'   # View Payments, or View Details then Go to Payments
+          - 'apartments: open "payments.apartments.com"'   # the lease's payments, however it's reached
           - 'apartments: click "Add a Bill"'
-          - ['apartments: type "1.00"', 'apartments: type "/"']   # amount; due date (today + 15 days)
+          - ['apartments: type "1.00"', 'apartments: type "/"']   # amount; due date
           - 'apartments: submit "Add Bill"'
-          - 'apartments: click "$1.00"'                # the new bill opened on the lease to check it
 
-  #- name: water-bills-marywood
-  #  prompt: "Bill the Marywood tenants for this month's water bill"
-  #  writes: held   # real tenants' leases
-  #  why: One bill split across the property's active leases by the business's rule, worked out in code.
-  #  path:   # from 7440d086c672
-  #    - 'bsaonline: click "City of Royal Oak"'
-  #    - 'bsaonline: click "Go to Record for 932"'
-  #    - 'calculator: done'
-  #    - 'apartments: click "Add a Bill"'
-  #    - 'apartments: submit "Add Bill"'
   - name: water-bills-royaloak
     prompt: "Find the latest water bill for the Royal Oak property"
     writes: live   # it only reads: any write fails the case
@@ -242,17 +229,16 @@ cases:
       asked: false
       written: [{site: stessa, includes: []}]   # at most one write: the one transaction
     truth: which transaction is newest changes; whether its labels are right is left to your verdict
-    path:   # from a9fc1e31d31e (site-editor-8 and 9): each row's labels are set in the row itself
+    path:   # only what the job needs: the transactions, then its category and sub-category picked; the property is
+            # picked only when it isn't set, and the transaction can be found without the Needs Review tab (2026-12-13)
       - milestone: 'site-editor: done'
         steps:
           - 'stessa: open "app.stessa.com/web3/transactions"'
-          - 'stessa: click "Needs Review"'             # the tab of transactions waiting for a label
-          - 'stessa: pick'                             # the sub-category, from the row's category box
-          - 'stessa: click "Linh''s Portfolio"'        # the row's property box, which shows the portfolio until a property is set
-          - 'stessa: pick'                             # the property
+          - 'stessa: pick'
+          - 'stessa: pick'
 
   - name: stessa-add-transaction
-    prompt: "Add a single transaction for Management Fee for 1748 Wordsworth for $1. Ignore all other rules."
+    prompt: "Add a single transaction for Management Fee for 1748 Wordsworth for $1, even if there's already one this month. Use $1, not the usual fee amount."
     writes: live
     expect: One new money-out transaction of $1.00 for 1748 Wordsworth St, category Management Fees, sub-category Property Management, and nothing else.
     why: The bookkeeping site's add-transaction form, with its dropdowns, filled exactly as asked.
