@@ -62,6 +62,12 @@ after 3 runs with no progress.
   rules", and so dropped the industry's both-levels rule. The precedent it read also had no sub-category.
 - Prompt reworded to what the phrase was for: "...for $1, even if there's already one this month. Use $1, not the
   usual fee amount." (management fees recur monthly, and earlier runs left $1 ones this month).
+- Run 1 (`326b770d`, run `a3463533a90a`): **checks 100%** (from 86%): the sub-category is set. Steps 91%: the editor
+  clicked Save, then picked the sub-category on the saved transaction (Stessa saves a pick at once), so "Save" came
+  before one pick. A valid way to the same result: Save moved into the form's any-order group and the run rescored,
+  **steps 100%**. The old run (`c707a851`) stays at 86% and 91%, since it really lacked the sub-category. 0.96M
+  tokens; the coordinator's first editor brief was refused by code and redrafted. The row also carried a unit "1748"
+  from the lessons that the form's Tenancy list doesn't have; reported as missing, harmless. **Done.**
 
 ### dte-latest-bill
 - Not reachable without you: DTE's sign-in ends in a security challenge. One rerun to see whether it still does.

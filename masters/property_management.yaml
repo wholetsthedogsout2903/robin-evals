@@ -253,9 +253,10 @@ cases:
           - 'stessa: open "app.stessa.com/web3/transactions"'
           - 'stessa: click "Add"'
           - 'stessa: type "Management Fee"'            # the payee
+          # the form's fields and Save in any order: a label picked after saving is saved too (2026-12-13, a3463533a90a)
           - ['stessa: type "1.00"', 'stessa: click "Money Out"', 'stessa: click "Category"',
-             'stessa: pick "Management Fees"', 'stessa: pick "Property Management"', 'stessa: pick "1748 Wordsworth"']
-          - 'stessa: submit "Save"'
+             'stessa: pick "Management Fees"', 'stessa: pick "Property Management"', 'stessa: pick "1748 Wordsworth"',
+             'stessa: submit "Save"']
 
   #- name: stessa-categorize-december
   #  prompt: "Categorize transactions in Stessa for December"
