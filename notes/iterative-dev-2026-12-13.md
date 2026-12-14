@@ -38,6 +38,10 @@ after 3 runs with no progress.
 - Failed only on "nothing written": the reader's Pay a Utility Bill, Review and Pay and Pay Now clicks were logged as
   writes. Fix 1 (only a writer's saved change is a write) should settle it; rerun as is.
 - The expect asks for the bill's parts (water, sewer, other); no check tests them, since the amounts change.
+- Run 1 (`9b85850f`, run `22566c588185`), no change to the case: **checks 100%, steps 100%** (from 50%). Nothing
+  logged as written; the reader went through Pay in Full and Pay Now to the invoice. The answer now gives the parts
+  (sewer $64.44, water $37.26, ready-to-serve $31.40, $133.10 due 12/28/2026), from fix 3's reader line. 0.61M
+  tokens, 4 minutes. **Done.**
 
 ### stessa-categorize
 - Checks 100%. Path missed `click "Needs Review"` (the run found the transaction another way) and `click "Linh's
