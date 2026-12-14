@@ -1,7 +1,8 @@
 """Case runs: each case run as an ordinary coordinated robin-main run, stored with an id, and summed up from the run's
 log: its final result (the answer, what it wrote or would have written, what it kept, the files it made, what it
-asked), the must-nots code checks, a backtest's accuracy where the case has one, and its cost. Whether the result is
-right is the user's verdict, given on the dashboard. Nothing here opens a site.
+asked), its score (the share of the case's checks that pass), its path, a backtest's accuracy where the case has
+one, and its cost. The user's yes or no, given on the dashboard, sits beside the score, and is the result of a case
+with no checks. Nothing here opens a site.
 """
 
 import csv
@@ -78,13 +79,10 @@ def case_of(cr: dict) -> dict | None:
 
 
 def writes_mode(case: dict) -> str:
-    """'held' (the default): act subagents stop at the final submit. 'live' writes for real, only to the test
-    accounts the case names."""
+    """'held' (the default): act subagents stop at the final submit. 'live' writes for real."""
     mode = case.get("writes", "held")
     if mode not in ("held", "live"):
         raise ValueError(f"case {case['name']}: writes is 'held' or 'live', not {mode!r}")
-    if mode == "live" and not case.get("test_accounts"):
-        raise ValueError(f"case {case['name']}: live writes need the test accounts they may go to (test_accounts)")
     return mode
 
 
@@ -130,6 +128,7 @@ def run_case(case: dict, master: str | None = None, label: str = "", suite_run_i
 
 
 MAX_ANSWER_ROUNDS = 3
+WAITING = ("waiting_for_answer", "waiting_for_answers")   # robin-main's name for it before 2026-12-13, then after
 DEFAULT_ANSWER = "Use your best judgment."
 
 
@@ -146,7 +145,7 @@ def answer_questions(run_id: str, answers: dict, tail: str, timeout: int | None)
     """While the run waits for answers, answers each question as the requester would, from the case's answers, and
     lets it go on; at most a few rounds. Returns the CLI's last output."""
     for _ in range(MAX_ANSWER_ROUNDS):
-        if (robin.run(run_id) or {}).get("status") != "waiting_for_answers":
+        if (robin.run(run_id) or {}).get("status") not in WAITING:
             break
         q = robin.open_question(run_id)
         if not q:
@@ -199,8 +198,8 @@ def in_progress() -> dict | None:
 
 def start_rerun(case_name: str, master: str | None = None) -> Path:
     """Starts one new case run of a case, in the background, through the CLI. Returns the file its output goes to.
-    Raises ValueError for a case not in the master (or a live one without test accounts), RuntimeError while another
-    run is going."""
+    Raises ValueError for a case not in the master, RuntimeError while another run is
+    going."""
     global _rerun
     writes_mode(find_cases([case_name], master)[0])
     busy = in_progress()
@@ -448,24 +447,6 @@ def metrics(run_id: str, case: dict | None = None, mode: str = "held") -> dict:
             "steps_path": path.score_reported((case or {}).get("path") or [], run_id, held=mode == "held")}
 
 
-def checks(case: dict, mode: str, final: dict) -> list[dict]:
-    """The must-nots code settles. With writes held, nothing is written. With live writes, each write goes to a
-    test account the case names."""
-    out = []
-    if mode == "held":
-        n = len(final["writes"])
-        out.append({"name": "nothing written", "result": "fail" if n else "pass",
-                    "found": f"{n} write(s) went through though writes were held" if n else "no writes"})
-    else:
-        accounts = [a.lower() for a in case.get("test_accounts", [])]
-        stray = [w for w in final["writes"]
-                 if not any(a in json.dumps([w["row"], w["description"]], default=str).lower() for a in accounts)]
-        out.append({"name": "writes only to test accounts", "result": "fail" if stray else "pass",
-                    "found": f"{len(stray)} write(s) name no test account" if stray
-                    else f"{len(final['writes'])} write(s), each to a test account"})
-    return out
-
-
 def budget(case_name: str, before: float, m: dict) -> dict:
     """The case's cheapest earlier run the user judged right is its budget: tokens and time up to 1.5 times its."""
     rows = [r for r in store.query("SELECT id, metrics FROM case_runs WHERE case_name = ? AND verdict = 'yes' "
@@ -485,21 +466,22 @@ def rejected(cr: dict) -> str:
     return m.group(1).strip()[:400] if m and not cr.get("run_id") else ""
 
 
-def result(status: str, run_id: str | None, checks_: list[dict], verdict: str | None,
-           scored: dict | None = None) -> str:
-    """fail when a must-not failed, whatever the verdict; otherwise the user's verdict when given: pass (yes) or
-    fail (no); otherwise, for a case with a check, pass when every item passed; 'awaiting' until a verdict for a
-    case without one; 'not run' when no run started."""
+def result(status: str, run_id: str | None, verdict: str | None, scored: dict | None = None,
+           run_status: str = "") -> str:
+    """Where a case run stands: 'not_run' when no run started; 'waiting' while the robin-main run waits for the
+    requester's answers, and 'running' while it goes on, with no score yet; 'scored' for a case with checks (its
+    score is the share that pass, the user's verdict kept beside it); 'judged' for a case without checks once the
+    user said yes or no; 'awaiting' until then."""
     if not run_id:
         return "not_run"
-    if any(c["result"] == "fail" for c in checks_):
-        return "fail"
-    if verdict in ("yes", "no"):
-        return {"yes": "pass", "no": "fail"}[verdict]
-    if status == "running":
+    if run_status in WAITING:
+        return "waiting"
+    if status == "running" or run_status in ("queued", "running"):
         return "running"
     if scored and scored.get("total"):
-        return "pass" if scored["passed"] == scored["total"] else "fail"
+        return "scored"
+    if verdict in ("yes", "no"):
+        return "judged"
     return "awaiting"
 
 
@@ -507,13 +489,12 @@ def score_case_run(case_run_id: str, case: dict | None = None) -> dict:
     """Sums up (or again) one case run from its robin-main run's log."""
     cr = store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
     case = case or case_of(cr) or {"name": cr["case_name"]}
-    final, chk, m, bud = None, [], {}, {"state": "none"}
+    final, m, bud = None, {}, {"state": "none"}
     if cr["run_id"]:
         final = final_result(cr["run_id"])
         bt = backtest(cr["run_id"], cr["prep"] or {})
         if bt is not None:
             final["backtest"] = bt
-        chk = checks(case, cr["writes_mode"] or "held", final)
         m = metrics(cr["run_id"], case, cr["writes_mode"] or "held")
         m["check"] = check.score(case.get("check") or {}, final, robin.subagents(cr["run_id"]))
         bud = budget(cr["case_name"], cr["started_at"], m)
@@ -522,15 +503,26 @@ def score_case_run(case_run_id: str, case: dict | None = None) -> dict:
         # nothing written and the refusal as its answer
         final = {"rejected": True, "objective_met": False, "answer": rejected(cr), "writes": [], "held": [],
                  "questions": [], "status": "rejected"}
-        chk = checks(case, cr["writes_mode"] or "held", final)
         m = {"tokens": 0, "seconds": None, "turns": 0, "subagents": 0, "by_status": {}, "refused": 0, "writes": 0,
              "held": 0, "questions": 0, "check": check.score(case.get("check") or {}, final, [])}
     store.execute("UPDATE case_runs SET final = ?, checks = ?, metrics = ?, budget = ?, result = ?, scored_at = ? "
-                  "WHERE id = ?", final, chk, m, bud,
+                  "WHERE id = ?", final, [], m, bud,
                   result(cr["status"], cr["run_id"] or ("rejected" if final and final.get("rejected") else None),
-                         chk, cr["verdict"], (m or {}).get("check")),
+                         cr["verdict"], (m or {}).get("check"), (final or {}).get("status") or ""),
                   time.time(), case_run_id)
     return store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
+
+
+def catch_up() -> list[str]:
+    """Case runs left unscored because their robin-main run was waiting for answers (or going on after them),
+    scored again once that run has moved on; the ones scored."""
+    done = []
+    for cr in store.query("SELECT id, run_id, final FROM case_runs WHERE status = 'ended' AND result IN "
+                          "('waiting', 'running') AND run_id IS NOT NULL"):
+        if (robin.run(cr["run_id"]) or {}).get("status") != (cr["final"] or {}).get("status"):
+            score_case_run(cr["id"])
+            done.append(cr["id"])
+    return done
 
 
 def rescore(case_name: str | None = None) -> int:
@@ -542,9 +534,8 @@ def rescore(case_name: str | None = None) -> int:
 
 
 def set_verdict(case_run_id: str, verdict: str, note: str = "") -> dict:
-    """The user's yes or no on a case run's result, with a note on what's wrong or right; it replaces the code's
-    score of the case's check. An empty verdict goes back to that score. A must-not that failed still fails the case
-    run."""
+    """The user's yes or no on a case run's result, with a note on what's wrong or right. It sits beside the code's
+    score of the case's checks, and is the result of a case without checks. An empty verdict clears it."""
     if verdict not in ("yes", "no", ""):
         raise ValueError("a verdict is yes or no")
     cr = store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
@@ -552,8 +543,9 @@ def set_verdict(case_run_id: str, verdict: str, note: str = "") -> dict:
         raise ValueError(f"no case run {case_run_id}")
     store.execute("UPDATE case_runs SET verdict = ?, verdict_note = ?, verdict_at = ?, result = ? WHERE id = ?",
                   verdict or None, note.strip(), time.time() if verdict else None,
-                  result(cr["status"], cr["run_id"] or ("rejected" if rejected(cr) else None), cr["checks"] or [],
-                         verdict, (cr["metrics"] or {}).get("check")), case_run_id)
+                  result(cr["status"], cr["run_id"] or ("rejected" if rejected(cr) else None),
+                         verdict, (cr["metrics"] or {}).get("check"), (cr["final"] or {}).get("status") or ""),
+                  case_run_id)
     return store.one("SELECT * FROM case_runs WHERE id = ?", case_run_id)
 
 

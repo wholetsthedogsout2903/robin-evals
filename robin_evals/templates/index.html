@@ -1,31 +1,35 @@
-{% extends "base.html" %}{% block body %}
+{% extends "base.html" %}{% from "_pill.html" import result_pill %}{% block body %}
 {% set judged = cases|selectattr('history')|list %}
-{% set passing = judged|selectattr('history.0.result', 'equalto', 'pass')|list %}
 <p class="eyebrow">Workflow evals</p>
 <h1>Is Robin's work right?</h1>
 <p class="lede">Each case is one real job, run by robin-main's coordinator, its writes going only to the test property. Code scores what it can; your yes or no is for the rest.</p>
 
+<h2>Score over time</h2>
+<p class="muted small">Each suite, suite run by suite run, oldest on the left: the average share of checks that pass, and of steps completed (the path's milestones reached in order). Hover a point for its value; click to open the suite run.</p>
+{% for sp in suites %}<h3><a href="/suites/{{ sp.name }}">{{ sp.name }}</a> <span class="muted small" style="font-weight:400">{{ sp.description or '' }}</span></h3>
+<div class="charts"><div class="chart-card"><h3>Checks that pass</h3><p class="note">higher is better</p>{{ sp.score_svg|safe }}</div><div class="chart-card"><h3>Steps completed</h3><p class="note">higher is better</p>{{ sp.steps_svg|safe }}</div></div>{% endfor %}
+
 <div class="stats">
-  <div class="stat"><span class="number">{{ passing|length }}<span class="muted" style="font-size:1.3rem"> / {{ cases|length }}</span></span><span class="label">Cases passing on their latest run</span></div>
+  <div class="stat"><span class="number">{{ '%d%%'|format(latest.average) if latest.average is not none else '–' }}</span><span class="label">Checks that pass, each case's latest run (average of {{ latest.scored }})</span></div>
+  <div class="stat"><span class="number">{{ '%d%%'|format(latest.steps) if latest.steps is not none else '–' }}</span><span class="label">Steps completed, each case's latest run (average of {{ latest.with_path }})</span></div>
   <div class="stat"><span class="number">{{ cases|length - judged|length }}</span><span class="label">Cases never run</span></div>
   <div class="stat{{ ' hot' if waiting }}"><span class="number">{{ waiting|length }}</span><span class="label">Waiting for your verdict</span></div>
 </div>
 
-<h2>Suites over time</h2>
-<p>{% for sp in suites %}<a href="/suites/{{ sp.name }}">{{ sp.name }}</a> <span class="muted small">{{ sp.description or '' }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</p>
 {% if suite_runs %}<h2>Suite runs</h2>
-<div class="table-wrap"><table><thead><tr><th>Suite run</th><th>Suite</th><th>Started</th><th>Label</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Awaiting</th><th>robin-main</th></tr></thead><tbody>
+<div class="table-wrap"><table><thead><tr><th>Suite run</th><th>Suite</th><th>Started</th><th>Label</th><th class="num">Checks</th><th class="num">Steps</th><th class="num">Scored</th><th class="num">Awaiting</th><th>robin-main</th></tr></thead><tbody>
 {% for sr in suite_runs %}<tr><td><a href="/suite-runs/{{ sr.id }}">{{ sr.id }}</a></td><td>{{ sr.suite }}</td><td>{{ sr.started_at|dt }}</td><td>{{ sr.label or '' }}</td>
-<td class="num">{{ sr.counts.pass }}</td><td class="num">{{ sr.counts.fail }}</td><td class="num">{{ sr.counts.awaiting }}</td><td><code>{{ sr.robin_commit }}</code></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<td class="num">{{ '%d%%'|format(sr.counts.average) if sr.counts.average is not none else '–' }}</td><td class="num">{{ '%d%%'|format(sr.counts.steps) if sr.counts.steps is not none else '–' }}</td><td class="num">{{ sr.counts.scored }}</td><td class="num">{{ sr.counts.awaiting }}</td><td><code>{{ sr.robin_commit }}</code></td></tr>{% endfor %}</tbody></table></div>{% endif %}
 
 <h2>Cases</h2>
 <div class="grid2">{% for c in cases %}{% set last = c.history[0] if c.history else None %}
 <div class="item">
   <div class="spread"><a href="/cases/{{ c.name }}"><strong>{{ c.name }}</strong></a>
-    {% if last %}<span class="pill r-{{ last.result or 'not_run' }}">{{ (last.result or 'not run')|replace('_', ' ') }}</span>{% else %}<span class="pill">never run</span>{% endif %}</div>
+    {% if last %}{{ result_pill(last) }}{% else %}<span class="pill">never run</span>{% endif %}</div>
   <div>“{{ c.prompt }}”</div>
+  {% if last and last.result not in ('waiting', 'running', 'not_run') %}{% set lc = (last.metrics or {}).get('check') or {} %}{% set lp = (last.metrics or {})|value('path') %}<div class="meta">latest run: checks {{ '%d%%'|format(lc.score) if lc.total else '–' }} · steps {{ '%d%%'|format(lp) if lp is not none else '–' }}</div>{% endif %}
   <div class="meta">writes {{ c.mode }}{% if c.uploads %} · with an upload{% endif %}{% if last and (last.metrics or {}).get('tokens') %} · {{ last.metrics.tokens|num }} tokens last run{% endif %}</div>
-  {% if c.history %}<div class="chips">{% for h in c.history %}<a href="/case-runs/{{ h.id }}" class="r-{{ h.result or 'not_run' }}" title="{{ h.id }} · {{ h.started_at|dt }} · {{ (h.result or 'not run')|replace('_', ' ') }}">{{ {'pass': '✓', 'fail': '✗', 'awaiting': '?', 'running': '…'}.get(h.result, '–') }}</a>{% endfor %}</div>{% endif %}
+  {% if c.history %}<div class="chips">{% for h in c.history %}{% set sc = ((h.metrics or {}).get('check') or {}).get('score') %}<a href="/case-runs/{{ h.id }}" class="r-{{ ('pass' if sc == 100 else 'fail' if sc == 0 else 'part') if h.result == 'scored' else (h.verdict if h.result == 'judged' else h.result or 'not_run') }}" title="{{ h.id }} · {{ h.started_at|dt }} · {{ ('%d%%'|format(sc)) if h.result == 'scored' else (h.result or 'not run')|replace('_', ' ') }}">{{ sc if h.result == 'scored' else {'judged': '✓' if h.verdict == 'yes' else '✗', 'awaiting': '?', 'waiting': '⏸', 'running': '…'}.get(h.result, '–') }}</a>{% endfor %}</div>{% endif %}
 </div>{% endfor %}</div>
 <p class="muted small" style="margin-top:14px">Run one: <code>uv run robin-evals run CASE</code> · every case: <code>uv run robin-evals run --suite workflows --label "…"</code></p>
 

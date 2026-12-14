@@ -1,24 +1,25 @@
 {% extends "base.html" %}{% block title %}{{ name }} · Robin evals{% endblock %}{% block body %}
 <p class="crumbs"><a href="/">Cases</a> / {{ name }}</p>
 <p class="eyebrow">{{ name }}</p>
-{% if case %}<h1>“{{ case.prompt }}”</h1>
+{% if case %}<h1>“{{ case.prompt }}”</h1>{% else %}<h1>{{ name }}</h1>{% endif %}
+{% if rows %}<h2>Over time</h2><p class="muted small">Each case run of this case, oldest on the left. Hover a point for its value; click to open the run.</p>
+<div class="charts">{% for t in timeline %}<div class="chart-card"><h3>{{ t.title }}</h3><p class="note">{{ t.note }}</p>{{ t.svg|safe }}</div>{% endfor %}</div>{% endif %}
+{% if case %}
 <div class="row" style="margin:6px 0 4px"><span class="pill">writes {{ mode }}</span>
-{% if mode == 'live' %}<span class="muted small">only to {{ case.test_accounts|join(', ') }}</span>{% else %}<span class="muted small">act subagents stop at the final submit</span>{% endif %}</div>
+{% if mode == 'live' %}<span class="muted small">writes go through</span>{% else %}<span class="muted small">act subagents stop at the final submit</span>{% endif %}</div>
 {% if case.uploads %}<p class="muted small">Uploads: {% for u in case.uploads %}<code>{{ u.name }}</code>{% if u.holdout %}: the newest {{ ((u.holdout.share or 0.2) * 100)|round|int }}% of the latest {{ u.holdout['from'].site }} export, without {{ u.holdout.labels|join(', ') }}; scored against their true values{% endif %} {% endfor %}</p>{% endif %}
 {% if case.expect %}<div class="callout"><h3 style="margin-top:0">A right result</h3>{{ case.expect }}</div>{% endif %}
 {% if case.why %}<p class="muted small">{{ case.why }}</p>{% endif %}
-{% include "_rerun.html" %}{% else %}<h1>{{ name }}</h1><p class="muted">No longer in the master.</p>{% endif %}
+{% include "_rerun.html" %}{% else %}<p class="muted">No longer in the master.</p>{% endif %}
 
 <div class="stats">
-  <div class="stat"><span class="number">{{ counts.pass }}</span><span class="label">Pass</span></div>
-  <div class="stat"><span class="number" style="color:var(--alert)">{{ counts.fail }}</span><span class="label">Fail</span></div>
+  <div class="stat"><span class="number">{{ '%d%%'|format(counts.average) if counts.average is not none else '–' }}</span><span class="label">Average score, {{ counts.scored }} run{{ '' if counts.scored == 1 else 's' }} scored</span></div>
   <div class="stat{{ ' hot' if counts.awaiting }}"><span class="number">{{ counts.awaiting }}</span><span class="label">Awaiting your verdict</span></div>
+  <div class="stat"><span class="number">{{ counts.waiting }}</span><span class="label">Waiting for answers</span></div>
 </div>
 {% if case.path %}<h2>Path</h2><p class="muted small">What a right run reaches, in order (a group in brackets in any order), scored from each run's log.</p>
 {% macro ms(item) %}{% if item is string %}<code>{{ item }}</code>{% elif item is mapping %}<code>{{ item.milestone }}</code>, by these steps of its own:<ol>{% for x in item.steps %}<li>{{ ms(x) }}</li>{% endfor %}</ol>{% else %}[ {% for x in item %}{{ ms(x) }}{% if not loop.last %} · {% endif %}{% endfor %} ]{% endif %}{% endmacro %}
 <ol class="milestones">{% for item in case.path %}<li>{{ ms(item) }}</li>{% endfor %}</ol>{% endif %}
-{% if rows %}<h2>Over time</h2><p class="muted small">Each case run of this case, oldest on the left. Hover a point for its value; click to open the run.</p>
-<div class="charts">{% for t in timeline %}<div class="chart-card"><h3>{{ t.title }}</h3><p class="note">{{ t.note }}</p>{{ t.svg|safe }}</div>{% endfor %}</div>{% endif %}
 <h2>Case runs</h2>
 {% if rows %}{% with rows=rows %}{% include "_rows.html" %}{% endwith %}{% else %}<p class="muted">Never run. <code>uv run robin-evals run {{ name }}</code></p>{% endif %}
 {% endblock %}

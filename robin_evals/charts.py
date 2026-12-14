@@ -6,7 +6,7 @@ from html import escape
 
 # (key, title, what lower or higher means). Each is read from a case run's metrics.
 METRICS = [
-    ("check", "Checks: share of the case's checks that pass", "higher is better"),
+    ("check", "Score: the share of the case's checks that pass", "higher is better"),
     ("path", "Path: milestones reached in order", "higher is better"),
     ("steps_path", "Steps to use: milestones in the steps readers and writers report", "higher is better"),
     ("browser_steps", "Browser actions", "lower is better"),

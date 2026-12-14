@@ -1,19 +1,19 @@
-{% extends "base.html" %}{% block title %}{{ name }} over time · Robin evals{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_pill.html" import result_pill %}{% block title %}{{ name }} over time · Robin evals{% endblock %}{% block body %}
 <p class="crumbs"><a href="/">Cases</a> / suite {{ name }}</p>
 <p class="eyebrow">Suite · {{ name }}</p>
 <h1>{{ spec.description or name }}</h1>
 <p class="muted">{{ grid|length }} cases · {{ suite_runs|length }} suite run{{ '' if suite_runs|length == 1 else 's' }}. Each column is one suite run, oldest on the left, named by its date and robin-main's commit (a + means it had uncommitted changes).</p>
 {% if not suite_runs %}<p class="muted">No suite runs yet. <code>uv run robin-evals run --suite {{ name }} --label "…"</code></p>{% else %}
-<h2>Each case, run by run</h2>
-<div class="table-wrap"><table><thead><tr><th>Case</th>{% for sr in suite_runs %}<th><a href="/suite-runs/{{ sr.id }}">{{ sr.started_at|dt }}</a><br><small><code>{{ sr.robin_commit }}</code>{% if sr.label %} · {{ sr.label }}{% endif %}</small></th>{% endfor %}</tr></thead><tbody>
-{% for g in grid %}<tr><td><a href="/cases/{{ g.case }}">{{ g.case }}</a></td>
-{% for cr in g.cells %}<td class="cell">{% if cr %}{% set m = cr.metrics or {} %}<a href="/case-runs/{{ cr.id }}"><span class="pill r-{{ cr.result or 'not_run' }}">{{ (cr.result or 'not run')|replace('_', ' ') }}</span></a><br>
-<small>{% if m.check %}checks {{ m.check.passed }}/{{ m.check.total }} · {% endif %}{% if m.path %}path {{ m.path.in_order }}/{{ m.path.total }} · {% endif %}{% if m.steps_path %}steps {{ m.steps_path.in_order }}/{{ m.steps_path.total }} · {% endif %}{{ m.browser_steps if m.browser_steps is defined else '–' }} actions, {{ m.repeated_steps if m.repeated_steps is defined else '–' }} repeated<br>{{ m|value('tokens')|show('tokens') }} · {{ m|value('minutes')|show('minutes') }} min</small>{% else %}<small class="muted">–</small>{% endif %}</td>{% endfor %}</tr>{% endfor %}
-</tbody></table></div>
-
 <h2>Over time</h2>
 <div class="metric-tabs">{% for k, t, _ in metrics %}<a href="?metric={{ k }}" class="{{ 'on' if k == metric }}">{{ t }}</a>{% endfor %}</div>
 <p class="muted small">{{ note|capitalize }}. Hover a point for its case run; click to open it.</p>
 <div class="charts">{% for t in timeline %}<div class="chart-card"><h3><a href="/cases/{{ t.case }}">{{ t.case }}</a></h3>{{ t.svg|safe }}</div>{% endfor %}</div>
+<h2>Each case, run by run</h2>
+<div class="table-wrap"><table><thead><tr><th>Case</th>{% for sr in suite_runs %}<th><a href="/suite-runs/{{ sr.id }}">{{ sr.started_at|dt }}</a><br><small><code>{{ sr.robin_commit }}</code>{% if sr.label %} · {{ sr.label }}{% endif %}</small></th>{% endfor %}</tr></thead><tbody>
+{% for g in grid %}<tr><td><a href="/cases/{{ g.case }}">{{ g.case }}</a></td>
+{% for cr in g.cells %}<td class="cell">{% if cr %}{% set m = cr.metrics or {} %}<a href="/case-runs/{{ cr.id }}">{{ result_pill(cr) }}</a><br>
+<small>{% if m.check %}checks {{ m.check.passed }}/{{ m.check.total }} · {% endif %}{% if m.path %}path {{ m.path.in_order }}/{{ m.path.total }} · {% endif %}{% if m.steps_path %}steps {{ m.steps_path.in_order }}/{{ m.steps_path.total }} · {% endif %}{{ m.browser_steps if m.browser_steps is defined else '–' }} actions, {{ m.repeated_steps if m.repeated_steps is defined else '–' }} repeated<br>{{ m|value('tokens')|show('tokens') }} · {{ m|value('minutes')|show('minutes') }} min</small>{% else %}<small class="muted">–</small>{% endif %}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+
 {% endif %}
 {% endblock %}

@@ -1,0 +1,6 @@
+{# A case run's result: its score (the share of the case's checks that pass), or your yes or no on a case without
+checks, or where it stands. Your verdict on a scored case sits beside the score. #}
+{% macro result_pill(r, big=False) %}{% set c = (r.metrics or {}).get('check') or {} %}
+{% if r.result == 'scored' %}<span class="pill{{ ' big' if big }} r-{{ 'pass' if c.score == 100 else 'fail' if c.score == 0 else 'part' }}" title="{{ c.passed }} of {{ c.total }} checks pass">{{ c.score }}%</span>{% if r.verdict %} <span class="pill r-{{ r.verdict }}">you: {{ r.verdict }}</span>{% endif %}
+{% elif r.result == 'judged' %}<span class="pill{{ ' big' if big }} r-{{ r.verdict }}">you said {{ r.verdict }}</span>
+{% else %}<span class="pill{{ ' big' if big }} r-{{ r.result or 'not_run' }}">{{ (r.result or 'not run')|replace('_', ' ') }}</span>{% endif %}{% endmacro %}

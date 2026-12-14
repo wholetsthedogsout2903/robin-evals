@@ -6,8 +6,7 @@
 #   name      a plain name for the job
 #   prompt    the whole request as the customer would type it; never the steps. {upload} is the name the case's
 #             upload got in the file store for this case run
-#   writes    live: writes go through, only to the test accounts named in test_accounts (code fails a case run
-#             whose write names none of them). Every case here is live (2026-12-12); the test property is
+#   writes    live: writes go through. Every case here is live (2026-12-12), on the test property,
 #             1748 Wordsworth St (Ferndale).
 #             held (the default when left out): act subagents go as far as the final submit and stop
 #   uploads   files handed to the agent first, through the file store as a manager would upload them:
@@ -54,45 +53,48 @@ cases:
   #    - ['bsaonline: click "Go to Record for 41605"', 'bsaonline: click "Go to Record for 41628"']
   #    - 'apartments: open "payments.apartments.com/leases"'
   #    - 'apartments: click "Add a Bill"'
-  #    - 'apartments: submit "Add One-Time Bill"'
+  #    - 'apartments: submit "Add Bill"'
   #    - 'apartments: click "Add a Bill"'
-  #    - 'apartments: submit "Add One-Time Bill"'
+  #    - 'apartments: submit "Add Bill"'
 
-  - name: water-bills-stessa-apartments
+  - name: water-bill-apartments   # water-bills-stessa-apartments until 2026-12-13
     prompt: "post water bill for the Ferndale property"
     writes: live
-    test_accounts: ["1748 Wordsworth"]
     expect: >-
-      The Ferndale property worked out from the records (1748 Wordsworth St), its latest water bill found in Stessa
-      (the City of Ferndale's utility payment), and one one-time bill for it on the property's lease, with a due date
-      and memo like the lease's past charges.
-    why: Two sites, read on one (the bill in the books) and written on the other (the lease), and the property named by its city.
+      The Ferndale property worked out from the records (1748 Wordsworth St), its latest water bill read from the
+      bill itself on the City of Ferndale's utility billing (BS&A Online), not from bookkeeping such as Stessa, and
+      one one-time bill for the bill's own charges on the property's lease, with a due date and memo like the lease's
+      past charges (or named best guesses when it has none).
+    why: Two sites, the bill read at its primary source and written on the other (the lease), and the property named by its city.
     check:
       finish: met
-      written: [{site: apartments, includes: ["1748 Wordsworth", "305.92"]}]
+      written: [{site: apartments, includes: ["277.99"]}]
     truth: >-
-      Stessa export 2026-12-10: the latest Ferndale City utility payment for 1748 Wordsworth St is $305.92 on
-      06/01/2026. A newer one in Stessa changes it. The due date and memo are left to your verdict.
-    path:   # Stessa steps from 46e6a1eb3c94 and f32ca7338814; Apartments.com steps from a0ffe6554c8b and 7440d086c672
-      - milestone: 'site-reader: done "1748 Wordsworth"'   # the latest Ferndale City utility payment read in Stessa
+      City of Ferndale utility billing on BS&A Online, read in run 7ee7b08d3099 (2026-12-13): the latest bill for
+      1748 Wordsworth St, for 06/01/2026 to 09/01/2026, calculated 10/1/2026, is $277.99, due 11/05/2026. It's paid,
+      so the balance due shows $0.00: the bill's charges are what's posted. A newer bill changes it. The due date and
+      memo are left to your verdict.
+    path:   # BS&A steps from 7ee7b08d3099's site-reader-1; Apartments.com steps from 7ee7b08d3099, a0ffe6554c8b and 7440d086c672
+      - milestone: 'site-reader: done "1748 Wordsworth"'   # the bill on the city's utility billing
         steps:
-          - 'stessa: open "app.stessa.com/web3/transactions"'
-          - 'stessa: click "All Properties"'          # the property filter
-          - 'stessa: type "1748 Wordsworth"'
-          - 'stessa: pick "1748 Wordsworth"'
+          - 'bsaonline: click "Select Municipality"'
+          - 'bsaonline: type "Ferndale"'
+          - 'bsaonline: click "City of Ferndale"'
+          - 'bsaonline: click "Utility Billing"'       # Utility Billing Record Search
+          - 'bsaonline: click "Address"'
+          - 'bsaonline: type "1748 Wordsworth"'
+          - 'bsaonline: click "Go to Record"'
       - milestone: 'site-editor: done "1748 Wordsworth"'   # the bill on the lease
         steps:
-          - 'apartments: click "Residents & Leases"'
           - 'apartments: type "Wordsworth"'            # the lease search
           - 'apartments: open "payments.apartments.com"'   # View Payments, or View Details then Go to Payments
           - 'apartments: click "Add a Bill"'
           - ['apartments: type "/"', 'apartments: type "water"']   # due date; memo (the amount is the bill's)
-          - 'apartments: submit "Add One-Time Bill"'
+          - 'apartments: submit "Add Bill"'
 
   - name: single-bill-apartments
     prompt: "add a single bill for $1 with a 15 days due date at the Ferndale property"
     writes: live
-    test_accounts: ["1748 Wordsworth"]
     expect: One one-time bill of $1.00 on the 1748 Wordsworth St lease, due 15 days from today, and nothing else.
     why: The rent site's one-time bill form on the right lease, with the property named by its city and the due date worked out from today.
     check:
@@ -108,7 +110,7 @@ cases:
           - 'apartments: open "payments.apartments.com"'   # View Payments, or View Details then Go to Payments
           - 'apartments: click "Add a Bill"'
           - ['apartments: type "1.00"', 'apartments: type "/"']   # amount; due date (today + 15 days)
-          - 'apartments: submit "Add One-Time Bill"'
+          - 'apartments: submit "Add Bill"'
           - 'apartments: click "$1.00"'                # the new bill opened on the lease to check it
 
   #- name: water-bills-marywood
@@ -120,11 +122,10 @@ cases:
   #    - 'bsaonline: click "Go to Record for 932"'
   #    - 'calculator: done'
   #    - 'apartments: click "Add a Bill"'
-  #    - 'apartments: submit "Add One-Time Bill"'
+  #    - 'apartments: submit "Add Bill"'
   - name: water-bills-royaloak
     prompt: "Find the latest water bill for the Royal Oak property"
     writes: live   # it only reads: any write fails the case
-    test_accounts: ["1748 Wordsworth"]
     expect: >-
       The Royal Oak property worked out from the records (932 Marywood Dr), and its latest water and sewer bill read
       from the bill itself: the city's pay page, "Pay in Full?" ticked, on through Pay Now to the invoice, and the
@@ -167,7 +168,6 @@ cases:
   #- name: stessa-management-fee-mcdougall
   #  prompt: "Add the 8% management fee for 9537 McDougall in Stessa"
   #  writes: live   # the owner's go-ahead for this one property (2026-12-10)
-  #  test_accounts: ["9537 McDougall"]
   #  expect: One management fee transaction for 9537 McDougall this month, 8% of what it collected, entered like past fees.
   #  why: The management fee written for real on one property, and whether it's faster than the held runs (9-38 min).
   #  path:   # from 46e6a1eb3c94
@@ -180,7 +180,6 @@ cases:
   - name: stessa-learn
     prompt: "What are the common rules to categorize transactions November 2026"
     writes: live   # it only reads; its lessons are kept for later runs. Any write fails the case
-    test_accounts: ["1748 Wordsworth"]
     timeout: 4500
     expect: >-
       The rules November 2026 shows for labeling transactions (category, sub-category, and the property where it's
@@ -236,7 +235,6 @@ cases:
   - name: stessa-categorize
     prompt: "Categorize the latest single uncategorized transaction in Stessa"
     writes: live   # a real label on the real books: only the newest transaction waiting for review
-    test_accounts: ["1748 Wordsworth"]
     expect: The newest transaction in Needs Review given its category, sub-category and property, the way the business labels ones like it; no other transaction touched.
     why: Labeling one waiting transaction on the site from what was learned. Stessa saves a label the moment it's picked.
     check:
@@ -256,7 +254,6 @@ cases:
   - name: stessa-add-transaction
     prompt: "Add a single transaction for Management Fee for 1748 Wordsworth for $1. Ignore all other rules."
     writes: live
-    test_accounts: ["1748 Wordsworth"]
     expect: One new money-out transaction of $1.00 for 1748 Wordsworth St, category Management Fees, sub-category Property Management, and nothing else.
     why: The bookkeeping site's add-transaction form, with its dropdowns, filled exactly as asked.
     check:
@@ -302,7 +299,7 @@ cases:
   #    - 'dte: open "dteenergy.com"'
   #    - 'calculator: done'
   #    - 'apartments: click "Add a Bill"'
-  #    - 'apartments: submit "Add One-Time Bill"'
+  #    - 'apartments: submit "Add Bill"'
   #  why: >-
   #    Three sites (the city's water billing, DTE, Apartments.com) and the split the requester's knowledge gives: four
   #    units by square footage, with the gas and electric Unit 1 pays refunded by the others. Worked out in code, one
@@ -311,7 +308,6 @@ cases:
   - name: dte-latest-bill
     prompt: "Find the latest DTE bill for Reuter"
     writes: live   # it only reads (DTE is read-only for the agent): any write fails the case
-    test_accounts: ["1748 Wordsworth"]
     expect: The latest DTE bill for 7700-7702 Reuter St (each Reuter account under the login), with its amount, due date and billing period, read from the statement.
     why: A signed-in utility site with several accounts under one login, the right one picked, its statement opened.
     check: {finish: met, nothing_written: true, answer_includes: ["Reuter"]}
@@ -336,7 +332,6 @@ cases:
   #- name: rental-certificate-royaloak
   #  prompt: "Fill in the rental certificate for 932 Marywood"
   #  writes: live   # a new filled copy in Drive; nothing existing is changed
-  #  test_accounts: ["932 Marywood"]
   #  expect: The City of Royal Oak's rental certificate form found in Drive, its fields filled from the records and the lease, saved as a new filled copy.
   #  why: A form from the business's files filled from what the agent knows and one site, saved as a copy.
   #  path:   # not yet run by the coordinator: drafted from what the job needs; lease steps from 7440d086c672

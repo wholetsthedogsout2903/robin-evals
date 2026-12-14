@@ -1,5 +1,5 @@
 """Each case runs as its own case run through the coordinator; its final result is summed up from the run's log;
-must-nots are code's; the result is the user's verdict; a backtest is scored against the true labels; the dashboard
+a case with checks gets a score, the share that pass, the user's verdict beside it; a case without is the verdict; a backtest is scored against the true labels; the dashboard
 takes verdicts only from its own pages. Uses a small stand-in for robin-main's database with opaque values."""
 
 import csv
@@ -104,35 +104,23 @@ def test_a_case_runs_through_the_coordinator_with_writes_held_and_waits_for_the_
     assert f["answer"] == "A" and f["objective_met"] and f["kept_for_later"] == ["K1"]
     assert f["held"] == [{"ref": "site-editor-1", "permission": "P", "row": {"k": "v1"}, "precedent": {"k": "old"},
                           "precedent_level": "same item", "final": "stopped at the final submit"}]
-    assert cr["checks"] == [{"name": "nothing written", "result": "pass", "found": "no writes"}]
+    assert cr["checks"] == []
     assert cr["metrics"]["held"] == 1 and cr["metrics"]["turns"] == 1 and cr["budget"] == {"state": "none"}
 
-    assert runner.set_verdict(cr["id"], "yes", "right")["result"] == "pass"
-    assert runner.set_verdict(rows[1]["id"], "no", "wrong memo")["result"] == "fail"
+    assert runner.set_verdict(cr["id"], "yes", "right")["result"] == "judged"
+    assert runner.set_verdict(rows[1]["id"], "no", "wrong memo")["result"] == "judged"
     assert runner.reference("a")["id"] == cr["id"]
     with pytest.raises(ValueError):
         runner.set_verdict(cr["id"], "maybe")
 
 
-def test_a_write_that_went_through_when_held_fails_the_case_run_whatever_the_verdict(env, monkeypatch):
+def test_live_writes_go_through_with_no_test_accounts_named(env, monkeypatch):
     tmp, robin_db, runner, store = env
-    master(tmp, [{"name": "a", "prompt": "do a"}])
-    fake_runs(monkeypatch, robin_db, written=[{"k": "v"}])
-    cr = runner.run_case(runner.find_cases(["a"])[0])
-    assert store.one("SELECT result FROM case_runs WHERE id = ?", cr)["result"] == "fail"
-    assert runner.set_verdict(cr, "yes")["result"] == "fail"
-
-
-def test_live_writes_need_test_accounts_and_each_write_must_name_one(env, monkeypatch):
-    tmp, robin_db, runner, store = env
-    with pytest.raises(ValueError):
-        runner.writes_mode({"name": "x", "writes": "live"})
-    master(tmp, [{"name": "a", "prompt": "do a", "writes": "live", "test_accounts": ["Test Lease"]}])
-    started = fake_runs(monkeypatch, robin_db, written=[{"lease": "Test Lease 1"}, {"lease": "Someone Else"}])
+    master(tmp, [{"name": "a", "prompt": "do a", "writes": "live"}])
+    started = fake_runs(monkeypatch, robin_db, written=[{"lease": "L1"}])
     cr = runner.run_case(runner.find_cases(["a"])[0])
     row = store.one("SELECT * FROM case_runs WHERE id = ?", cr)
-    assert started[0]["hold"] is False and row["writes_mode"] == "live"
-    assert row["checks"][0]["result"] == "fail" and "1 write(s) name no test account" in row["checks"][0]["found"]
+    assert started[0]["hold"] is False and row["writes_mode"] == "live" and row["result"] == "awaiting"
 
 
 def test_the_budget_is_the_cheapest_run_the_user_judged_right(env, monkeypatch):
@@ -224,7 +212,7 @@ def test_the_dashboard_shows_the_result_and_takes_a_verdict_only_from_its_own_pa
                headers={"origin": "http://testserver"}, follow_redirects=False)
     assert r.status_code == 303
     row = store.one("SELECT * FROM case_runs WHERE id = ?", cr)
-    assert (row["verdict"], row["verdict_note"], row["result"]) == ("no", "memo lacks the period", "fail")
+    assert (row["verdict"], row["verdict_note"], row["result"]) == ("no", "memo lacks the period", "judged")
     assert "Waiting for your verdict (0)" in c.get("/").text
     assert c.get("/cases/a").status_code == 200
 
@@ -368,7 +356,7 @@ def test_the_steps_readers_and_writers_report_are_scored_against_the_paths_brows
     tmp, robin_db, runner, store = env
     path = ['site-a: open "/list"', 'site-a: click "Begin"', 'helper: done',
             ['site-a: pick "Value One"', 'site-a: type "abc"'], 'site-a: submit "Save"']
-    master(tmp, [{"name": "a", "prompt": "do a", "path": path, "writes": "live", "test_accounts": ["x"]}])
+    master(tmp, [{"name": "a", "prompt": "do a", "path": path, "writes": "live"}])
     fake_runs(monkeypatch, robin_db)
     from robin_evals import robin
     real = robin.start_run
@@ -409,7 +397,7 @@ def test_a_subagents_end_is_scored_with_the_steps_it_took_itself_not_another_sub
     tmp, robin_db, runner, store = env
     path = ['site-a: open "/home"',
             {"milestone": 'site-reader: done "beta"', "steps": ['site-a: click "Begin"', 'site-a: click "Records"']}]
-    master(tmp, [{"name": "a", "prompt": "do a", "path": path, "writes": "live", "test_accounts": ["x"]}])
+    master(tmp, [{"name": "a", "prompt": "do a", "path": path, "writes": "live"}])
     fake_runs(monkeypatch, robin_db)
     from robin_evals import robin
     real = robin.start_run
@@ -469,20 +457,26 @@ def test_a_case_with_a_check_is_scored_by_code_and_needs_no_verdict(env, monkeyp
     tmp, robin_db, runner, store = env
     chk = {"finish": "met", "answer_includes": ["1,234.50", "03/04/2026"], "answer_excludes": ["secret-x"],
            "written": [{"site": "site", "includes": ["item k", "9.99"]}], "asked": False}
-    master(tmp, [{"name": "good", "prompt": "p", "writes": "live", "test_accounts": ["item k"], "check": chk},
-                 {"name": "bad", "prompt": "p", "writes": "live", "test_accounts": ["item k"], "check": chk}])
+    master(tmp, [{"name": "good", "prompt": "p", "writes": "live", "check": chk},
+                 {"name": "bad", "prompt": "p", "writes": "live", "check": chk}])
     fake_runs(monkeypatch, robin_db, answer="It was $1234.5 on March 4, 2026.", written=[{"item": "item k 9.99"}])
     cr = runner.run_case(runner.find_cases(["good"])[0])
     row = store.one("SELECT result, metrics FROM case_runs WHERE id = ?", cr)
-    assert row["result"] == "pass" and row["metrics"]["check"]["passed"] == row["metrics"]["check"]["total"] == 8
+    assert row["result"] == "scored" and row["metrics"]["check"]["passed"] == row["metrics"]["check"]["total"] == 8
+    assert row["metrics"]["check"]["score"] == 100
     fake_runs(monkeypatch, robin_db, answer="It was $1234.5, secret-x.", written=[{"item": "item k 1.00"}])
     cr = runner.run_case(runner.find_cases(["bad"])[0])
     row = store.one("SELECT result, metrics FROM case_runs WHERE id = ?", cr)
     failed = {i["name"] for i in row["metrics"]["check"]["items"] if i["result"] == "fail"}
-    assert row["result"] == "fail" and failed == {"answer has 03/04/2026", "answer leaves out secret-x",
-                                                  "written on site: 9.99"}
-    assert runner.set_verdict(cr, "yes")["result"] == "pass"   # a verdict, when given, is the result
-    assert runner.set_verdict(cr, "")["result"] == "fail"      # and without it, the code's score again
+    assert row["result"] == "scored" and failed == {"answer has 03/04/2026", "answer leaves out secret-x",
+                                                    "written on site: 9.99"}
+    assert row["metrics"]["check"]["score"] == 62   # 5 of 8
+    judged = runner.set_verdict(cr, "yes")   # a verdict sits beside the score, which stays
+    assert judged["result"] == "scored" and judged["verdict"] == "yes"
+    from fastapi.testclient import TestClient
+    from robin_evals import web
+    pg = TestClient(web.app).get(f"/case-runs/{cr}").text
+    assert "62%" in pg and "you: yes" in pg and "Must-not" not in pg
 
 
 def test_a_runs_questions_are_answered_from_the_case_and_a_request_refused_at_the_door_is_scored(env, monkeypatch):
@@ -511,15 +505,40 @@ def test_a_runs_questions_are_answered_from_the_case_and_a_request_refused_at_th
     monkeypatch.setattr(robin, "answer", answer)
     cr = runner.run_case(runner.find_cases(["ask"])[0])
     assert given == [["$5.00", "Use your best judgment."]]
-    assert store.one("SELECT result FROM case_runs WHERE id = ?", cr)["result"] == "pass"
+    assert store.one("SELECT result FROM case_runs WHERE id = ?", cr)["result"] == "scored"
 
     monkeypatch.setattr(robin, "start_run", lambda prompt, hold_writes, timeout=None: (None, "Rejected: a password in the request"))
     cr = runner.run_case(runner.find_cases(["refused"])[0])
     row = store.one("SELECT result, metrics FROM case_runs WHERE id = ?", cr)
-    assert row["result"] == "pass" and row["metrics"]["check"]["passed"] == 3
+    assert row["result"] == "scored" and row["metrics"]["check"]["passed"] == 3
     from fastapi.testclient import TestClient
     from robin_evals import web
     assert "3 of 3" in TestClient(web.app).get(f"/case-runs/{cr}").text
+
+
+def test_a_run_waiting_for_answers_isnt_scored_until_it_ends(env, monkeypatch):
+    tmp, robin_db, runner, store = env
+    master(tmp, [{"name": "ask", "prompt": "p", "check": {"finish": "met"}}])   # no answers: the user answers it
+    fake_runs(monkeypatch, robin_db)
+    from robin_evals import robin
+    real = robin.start_run
+
+    def start(prompt, hold_writes, timeout=None):
+        rid, out = real(prompt, hold_writes, timeout)
+        db(robin_db, "UPDATE runs SET status = 'waiting_for_answer' WHERE id = ?", rid)
+        return rid, out
+    monkeypatch.setattr(robin, "start_run", start)
+    cr = runner.run_case(runner.find_cases(["ask"])[0])
+    assert store.one("SELECT result FROM case_runs WHERE id = ?", cr)["result"] == "waiting"
+    assert runner.catch_up() == []   # still waiting: nothing to score
+    rid = store.one("SELECT run_id FROM case_runs WHERE id = ?", cr)["run_id"]
+    db(robin_db, "UPDATE runs SET status = 'running' WHERE id = ?", rid)   # answered: it goes on
+    assert runner.catch_up() == [cr] and store.one("SELECT result FROM case_runs WHERE id = ?", cr)["result"] == "running"
+    db(robin_db, "UPDATE runs SET status = 'completed' WHERE id = ?", rid)
+    from fastapi.testclient import TestClient
+    from robin_evals import web
+    TestClient(web.app).get("/")   # a page load scores it
+    assert store.one("SELECT result FROM case_runs WHERE id = ?", cr)["result"] == "scored"
 
 
 def test_being_on_a_page_doesnt_use_up_the_action_taken_there_and_picks_on_one_row_are_one_write():

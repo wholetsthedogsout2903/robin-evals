@@ -24,7 +24,7 @@ isn't a job and isn't a case. Those are robin-main's own unit tests and sandbox 
 
 | Case | The job | Writes |
 |---|---|---|
-| water-bills-stessa-apartments | The test property's water bill, read and posted to its lease on Apartments.com | live, test property |
+| water-bill-apartments | The test property's water bill, read from the city's bill (its primary source, not bookkeeping) and posted to its lease on Apartments.com | live, test property |
 | single-bill-apartments | A $1 one-time bill, due in 15 days, on the test property's lease | live, test property |
 | water-bills-royaloak | A Royal Oak water bill read through BS&A's Pay in Full flow to the bill itself, nothing paid | none (it only reads) |
 | stessa-learn | November 2026's common rules for categorizing transactions in Stessa | none (it only reads) |
@@ -40,10 +40,11 @@ out or in git history.
 
 1. **A case is an ordinary run.** It shows on robin-main's run page with its full log. Nothing about it is special
    to evals; robin-evals starts it through robin-main's CLI, as a user would.
-2. **Real sites, real jobs.** Writes are held unless the case runs on test accounts; 1748 Wordsworth is the test
-   property (2026-12-12), so the workflow cases write live to it.
-3. **Code scores what it can; you judge the rest.** A case's `check` holds true values code tests (2026-12-12); your
-   yes or no, with a note, overrides it and decides a case with no check. The dashboard puts the final result beside
+2. **Real sites, real jobs.** 1748 Wordsworth is the test property (2026-12-12), so the workflow cases write live
+   to it; a case can hold its writes instead.
+3. **Code scores what it can; you judge the rest.** A case's `check` holds true values code tests (2026-12-12): a case
+   run's score is the share that pass (2026-12-13), with its path beside it. Your yes or no, with a note, sits beside
+   the score and decides a case with no check. The dashboard puts the final result beside
    the last run you said was right.
 4. **Judged from the run's own log.** Nothing but the run touches a site.
 5. **Separate from the app.** robin-main's database is read-only to robin-evals, and its code is never imported.
@@ -53,10 +54,7 @@ out or in git history.
 
 - **held** (the default): every act subagent goes as far as the final submit and stops (`bta co run
   --hold-writes`). The row it would have written, and the past item it follows, are in the final result.
-- **live**: writes go through. Only for a case on test accounts, named in its `test_accounts`; a case with live
-  writes and no test accounts doesn't load.
-- **Must-nots, checked by code**: with writes held, nothing was written; with live writes, every write names one of
-  the case's test accounts. A failed must-not fails the case run whatever your verdict.
+- **live**: writes go through, to the test property the case's prompt names.
 
 ## Uploads and the backtest
 
@@ -125,24 +123,24 @@ sequenceDiagram
     E->>R: bta co answer (the case's answers)
   end
   E->>DB: read the run's log
-  E->>S: final result, must-nots, check, path (log and reported steps), waste, cost
-  E->>S: result: pass or fail by the check, or awaiting with none
-  opt you re-grade
+  E->>S: final result, score (the share of checks that pass), path (log and reported steps), waste, cost
+  E->>S: result: scored, or awaiting with no check (waiting while the run waits for answers)
+  opt you judge
     U->>E: dashboard: yes or no, with a note
-    E->>S: verdict → pass or fail (cleared: the check's result again)
+    E->>S: verdict, beside the score (the result of a case with no check)
   end
 ```
 
 | Part | File | Does |
 |---|---|---|
-| Master | `masters/<area>.yaml` | Every case once: name, prompt, writes (held or live, with test accounts), uploads, path, check, answers, expect, timeout, why |
+| Master | `masters/<area>.yaml` | Every case once: name, prompt, writes (held or live), uploads, path, check, answers, expect, timeout, why |
 | Suites | `suites/<name>.yaml` | `master`, then `cases` or `all: true`, less `exclude` |
-| Runner | `robin_evals/runner.py` | A case run: its uploads made and added, the run started, its questions answered, its final result, must-nots, backtest and cost summed up; verdicts; the reference (last run judged right) and the budget |
+| Runner | `robin_evals/runner.py` | A case run: its uploads made and added, the run started, its questions answered, its final result, score, backtest and cost summed up; verdicts; the reference (last run judged right) and the budget |
 | Check | `robin_evals/check.py` | Each check item, pass or fail, with what was found |
 | Path | `robin_evals/path.py` | The path against the run's log and against the steps to use it reports |
 | robin-main access | `robin_evals/robin.py` | Starts a run and adds a file through the CLI; reads runs, subagents, writes, turns, questions and files read-only |
 | Results | `robin_evals/store.py` | `suite_runs` and `case_runs` |
-| Dashboard | `robin_evals/web.py`, `templates/` | Home (suites over time, suite runs, every case's latest runs, waiting for your verdict last), one case run (its result beside the last one judged right, your yes or no), one case's history, one suite run |
+| Dashboard | `robin_evals/web.py`, `templates/` | Every page leads with the score over time (2026-12-13): home (each suite's average score over time, then suite runs, every case's latest runs, waiting for your verdict last), one case run (its case's score over time, its result beside the last one judged right, your yes or no), one case (its metrics over time, the score first, then its history), one suite (one metric over time per case, the score by default), one suite run (its suite's average score over time) |
 | CLI | `robin_evals/cli.py` | `cases`, `suites`, `run`, `score`, `verdict`, `serve` |
 
 ## The final result
@@ -199,9 +197,9 @@ question waiting, which is what an ask case tests.
 
 ## Judging
 
-- **Result**: fail when a must-not failed; otherwise your verdict if you gave one (yes: pass, no: fail); otherwise
-  pass when every check item passes, fail when one doesn't, "awaiting" with no check. A verdict can be changed or
-  cleared, going back to the code's score.
+- **Result**: a score, not pass or fail (2026-12-13): the share of the case's check items that pass, with the path's
+  milestones reached beside it. Your verdict, if you gave one, is shown beside the score; a case with no check is
+  "awaiting" until you give one. A run waiting for answers is "waiting" and scored once it ends.
 - **Reference**: the case's latest run you said yes to, shown beside each later run.
 - **Budget**: the case's cheapest run you said yes to; a later run over 1.5 times its tokens or time is marked over
   budget (shown, not failed).
@@ -213,7 +211,7 @@ ended_at.
 
 **case_runs**: id, case_name, master, prompt (as run, with the upload's name), writes_mode, run_id, suite_run_id,
 label, robin_commit, evals_commit, models, status (preparing, running, ended, not run), cli_tail, prep (the uploads
-made), result (pass, fail, awaiting, running, not_run), final, checks, metrics, budget, verdict, verdict_note,
+made), result (scored, judged, awaiting, waiting, running, not_run), final, checks, metrics, budget, verdict, verdict_note,
 verdict_at, started_at, ended_at, scored_at.
 
 `robin-evals score` sums case runs up again from the same robin-main runs (after the summing up changes). robin-main
@@ -245,9 +243,9 @@ run or suite run is going.
 |---|---|
 | Real jobs, not skills (2026-12-08) | A skill on its own isn't what the business asks for; what goes wrong is between steps and in judgment (which past charge a bill follows). Skills stay robin-main's unit tests |
 | Your verdict decides (2026-12-08) | Expected answers come from you. Code can't tell whether a memo is the business's, and a reference file would need upkeep every month |
-| Code scores a case's check; a verdict overrides it (2026-12-12) | Basic, re-runnable cases whose true values are known track accuracy and cost over time without a review of every run |
+| Code scores a case's check (2026-12-12); a score, not pass or fail, the verdict beside it (2026-12-13) | Basic, re-runnable cases whose true values are known track accuracy and cost over time without a review of every run |
 | A test property with live writes (2026-12-12) | 1748 Wordsworth isn't a real tenancy, so writes to it can go through and be checked |
-| Writes held except on test accounts (2026-12-08) | The cases run on real tenants' leases and the real books |
+| No test accounts or must-nots (2026-12-13) | Every live case writes to the test property its prompt names; a write the log didn't name it on failed a right run |
 | A backtest by upload (2026-12-08) | A customer may upload many things; it's the one case with true answers, scored by code |
 | A separate repo, robin-main read-only, runs through its CLI | The run is exactly a user's run; evals change on their own schedule |
 | Dashboard local only (127.0.0.1, no sign-in); a verdict only from its own pages | It shows real data |

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}{{ cr.case_name }} · {{ cr.id }}{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_pill.html" import result_pill %}{% block title %}{{ cr.case_name }} · {{ cr.id }}{% endblock %}{% block body %}
 {% set m = cr.metrics or {} %}{% set b = cr.budget or {} %}
 <p class="crumbs"><a href="/">Cases</a> / <a href="/cases/{{ cr.case_name }}">{{ cr.case_name }}</a>{% if cr.suite_run_id %} / <a href="/suite-runs/{{ cr.suite_run_id }}">suite run {{ cr.suite_run_id }}</a>{% endif %} / {{ cr.id }}</p>
 
@@ -9,6 +9,7 @@
   <p class="muted small">Started {{ cr.started_at|dt }}{% if cr.label %} · {{ cr.label }}{% endif %} · writes {{ cr.writes_mode }}
   · robin-main <code>{{ cr.robin_commit }}</code>{% if cr.run_id %} · run <a href="{{ robin_url }}/runs/{{ cr.run_id }}">{{ cr.run_id }} ↗</a>{% endif %}
   {% for u in (cr.prep or {}).get('uploads', []) %} · uploaded <code>{{ u.name }}</code>{% if u.rows %} ({{ u.rows }} rows, newest since {{ u.since }}, from {{ u.from }}){% endif %}{% endfor %}</p>
+  <div class="charts" style="grid-template-columns:minmax(0,1fr)"><div class="chart-card"><h3>Score over time: <a href="/cases/{{ cr.case_name }}">{{ cr.case_name }}</a></h3><p class="note">Each case run of this case, oldest on the left; click a point to open it.</p>{{ score_svg|safe }}</div></div>
   {% if case %}{% with name=cr.case_name %}{% include "_rerun.html" %}{% endwith %}{% endif %}
   {% if case.expect %}<div class="callout"><h3 style="margin-top:0">What you said a right result is</h3>{{ case.expect }}</div>{% endif %}
 
@@ -26,21 +27,19 @@
 
 <aside class="side">
   <form class="verdict" method="post" action="/case-runs/{{ cr.id }}/verdict">
-    <div class="spread"><span class="q">Is this result right?</span><span class="pill big r-{{ cr.result or 'not_run' }}">{{ (cr.result or 'not run')|replace('_', ' ') }}</span></div>
-    {% if cr.verdict %}<div class="muted small">You said <span class="pill r-{{ cr.verdict }}">{{ cr.verdict }}</span> on {{ cr.verdict_at|dt }}. You can change it{% if (cr.metrics or {}).check %}, or go back to the code's score{% endif %}.</div>
-    {% elif (cr.metrics or {}).check %}<div class="muted small">Scored by code: {{ cr.metrics.check.passed }} of {{ cr.metrics.check.total }} checks pass. Your yes or no replaces it.</div>{% endif %}
-    {% for c in cr.checks or [] %}{% if c.result == 'fail' %}<div class="warn"><b>Must-not failed:</b> {{ c.name }}: {{ c.found }}. The case run fails whatever you say.</div>{% endif %}{% endfor %}
+    <div class="spread"><span class="q">Is this result right?</span><span>{{ result_pill(cr, big=True) }}</span></div>
+    {% if cr.result == 'waiting' %}<div class="warn">The run is waiting for answers, so it isn't scored yet: answer it on <a href="{{ robin_url }}/runs/{{ cr.run_id }}">its run page</a>. It's scored when the run ends.</div>
+    {% elif cr.result == 'running' and cr.status == 'ended' %}<div class="muted small">The run is going on after its answers; it's scored when it ends.</div>{% endif %}
+    {% if (cr.metrics or {}).check %}<div class="muted small">Score: {{ cr.metrics.check.passed }} of {{ cr.metrics.check.total }} checks pass{% if (cr.metrics or {}).path %}; path {{ cr.metrics.path.in_order }} of {{ cr.metrics.path.total }} milestones{% endif %}. Your yes or no is kept beside it.</div>{% endif %}
+    {% if cr.verdict %}<div class="muted small">You said <span class="pill r-{{ cr.verdict }}">{{ cr.verdict }}</span> on {{ cr.verdict_at|dt }}. You can change it or clear it.</div>{% endif %}
     <textarea name="note" placeholder="What's right or wrong about it (optional)">{{ cr.verdict_note or '' }}</textarea>
     {% if next_waiting %}<input type="hidden" name="then" value="/case-runs/{{ next_waiting.id }}">{% endif %}
-    <div class="buttons"><button class="yes" name="verdict" value="yes">Yes, right</button><button class="no" name="verdict" value="no">No</button>{% if cr.verdict and (cr.metrics or {}).check %}<button name="verdict" value="">Use the code's score</button>{% endif %}</div>
+    <div class="buttons"><button class="yes" name="verdict" value="yes">Yes, right</button><button class="no" name="verdict" value="no">No</button>{% if cr.verdict %}<button name="verdict" value="">Clear my verdict</button>{% endif %}</div>
     {% if next_waiting %}<div class="muted small">Then on to the next one waiting.</div>{% endif %}
   </form>
 
   <div class="card">
-    <h3 style="margin-top:0">Checks</h3>
-    {% for c in cr.checks or [] %}<div class="spread" style="margin:4px 0"><span>{{ c.name }} <small class="muted">must-not</small></span><span class="pill r-{{ c.result }}">{{ c.result }}</span></div>
-    {% if c.found %}<div class="muted small">{{ c.found }}</div>{% endif %}{% endfor %}
-    <div class="spread" style="margin:8px 0 4px"><span>Budget</span><span class="pill r-{{ b.get('state', 'none') }}">{{ b.get('state', 'none') }}</span></div>
+    <div class="spread" style="margin:0 0 4px"><span>Budget</span><span class="pill r-{{ b.get('state', 'none') }}">{{ b.get('state', 'none') }}</span></div>
     <div class="muted small">{% if b.get('from') %}Up to 1.5× run <a href="/case-runs/{{ b['from'] }}">{{ b['from'] }}</a>: {{ b.tokens|num }} tokens, {{ ((b.seconds or 0) / 60)|round(1) }} min{% if b.over %}. Over on {{ b.over|join(', ') }}.{% endif %}{% else %}Set by the first run you say is right.{% endif %}</div>
   </div>
 

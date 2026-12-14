@@ -1,11 +1,11 @@
-{# A table of case runs. Needs: rows; optional show_case. #}
+{# A table of case runs. Needs: rows; optional show_case. #}{% from "_pill.html" import result_pill %}
 <div class="table-wrap"><table><thead><tr><th>Case run</th>{% if show_case %}<th>Case</th>{% endif %}<th>Started</th><th>Result</th><th>Your note</th>
 <th class="num">Tokens</th><th class="num">Min</th><th class="num">Subagents</th><th class="num">Questions</th><th>Writes</th><th>robin-main run</th></tr></thead><tbody>
 {% for r in rows %}{% set m = r.metrics or {} %}
 <tr><td><a href="/case-runs/{{ r.id }}">{{ r.id }}</a></td>
 {% if show_case %}<td><a href="/cases/{{ r.case_name }}">{{ r.case_name }}</a></td>{% endif %}
 <td>{{ r.started_at|dt }}{% if r.label %}<br><small>{{ r.label }}</small>{% endif %}</td>
-<td><span class="pill r-{{ r.result or 'not_run' }}">{{ (r.result or 'not run')|replace('_', ' ') }}</span>{% if (r.budget or {}).get('state') == 'over' %}<br><small>over budget</small>{% endif %}</td>
+<td>{{ result_pill(r) }}{% if m.path %}<br><small>path {{ m.path.in_order }}/{{ m.path.total }}</small>{% endif %}{% if (r.budget or {}).get('state') == 'over' %}<br><small>over budget</small>{% endif %}</td>
 <td><small>{{ r.verdict_note or '' }}</small></td>
 <td class="num">{{ m.get('tokens')|num }}</td>
 <td class="num">{{ (m.seconds / 60)|round(1) if m.get('seconds') else '' }}</td>

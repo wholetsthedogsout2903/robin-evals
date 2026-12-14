@@ -12,7 +12,7 @@ a workflow.
 
 ## What was decided (user, 2026-12-08)
 
-1. **Writes are fine on test accounts.** Every case holds writes unless it names its test accounts.
+1. **Writes are fine on the test property.** Live cases write to 1748 Wordsworth; a case can hold its writes instead.
 2. **Expected answers come from the user.** The dashboard shows each run's final result; the user says yes or no.
 3. **A backtest by upload.** Customers may upload many things, so handing the agent a file of transactions to label
    is a fair job; its newest fifth of the history, without labels, is scored against the true ones.
@@ -28,7 +28,6 @@ a workflow.
 ## Next
 
 - Commit the scorer fixes made after the baseline.
-- Settle water-bills-stessa-apartments: where its bill is read and its true amount.
 - Run basics once you've checked its master.
 - Rerun workflows after robin-main's fixes from the baseline, compared with `e1296530`.
 - A backtest the agent hasn't seen: labels from a period after the lessons were learned, or a property kept out of

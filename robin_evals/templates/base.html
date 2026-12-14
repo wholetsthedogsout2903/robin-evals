@@ -56,15 +56,15 @@ dl.kv dt{color:var(--muted);font-size:.88rem} dl.kv dd{margin:0;overflow-wrap:an
   border:1px solid transparent;vertical-align:middle;background:transparent;color:var(--muted);border-color:var(--line)}
 .r-pass,.r-within,.r-yes{background:var(--pass-bg);color:var(--pass-fg);border-color:transparent}
 .r-fail,.r-over,.r-no{background:var(--fail-bg);color:var(--fail-fg);border-color:transparent}
-.r-awaiting{background:var(--wait-bg);color:var(--wait-fg);border-color:transparent}
-.r-running{background:var(--run-bg);color:var(--run-fg);border-color:transparent}
+.r-awaiting,.r-part{background:var(--wait-bg);color:var(--wait-fg);border-color:transparent}
+.r-running,.r-waiting{background:var(--run-bg);color:var(--run-fg);border-color:transparent}
 .r-not_run,.r-none{background:transparent;color:var(--muted);border-color:var(--line)}
 .pill.big{font-size:.9rem;padding:5px 14px}
 .pill.solid{background:var(--accent);color:var(--accent-fg)}
 
 /* history chips */
 .chips{display:flex;flex-wrap:wrap;gap:4px}
-.chips a{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:7px;font-size:.78rem;font-weight:600;
+.chips a{display:inline-grid;place-items:center;min-width:24px;padding:0 4px;box-sizing:border-box;height:24px;border-radius:7px;font-size:.78rem;font-weight:600;
   border:1px solid transparent}
 .chips a:hover{text-decoration:none;outline:2px solid var(--egg)}
 

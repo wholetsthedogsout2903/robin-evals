@@ -3,10 +3,12 @@
 <p class="eyebrow">Suite run · {{ sr.suite }}</p>
 <h1>{{ sr.label or sr.id }}</h1>
 <p class="muted">Started {{ sr.started_at|dt }}{% if sr.ended_at %}, ended {{ sr.ended_at|dt }}{% endif %} · robin-main <code>{{ sr.robin_commit }}</code></p>
+<h2>Score over time</h2>
+<div class="charts"><div class="chart-card"><h3><a href="/suites/{{ sr.suite }}">{{ sr.suite }}</a>: average score</h3><p class="note">Each suite run, oldest on the left; click a point to open it.</p>{{ score_svg|safe }}</div></div>
 <div class="stats">
-  <div class="stat"><span class="number">{{ counts.pass }}</span><span class="label">Pass</span></div>
-  <div class="stat"><span class="number" style="color:var(--alert)">{{ counts.fail }}</span><span class="label">Fail</span></div>
+  <div class="stat"><span class="number">{{ '%d%%'|format(counts.average) if counts.average is not none else '–' }}</span><span class="label">Average score, {{ counts.scored }} run{{ '' if counts.scored == 1 else 's' }} scored</span></div>
   <div class="stat{{ ' hot' if counts.awaiting }}"><span class="number">{{ counts.awaiting }}</span><span class="label">Awaiting your verdict</span></div>
+  <div class="stat"><span class="number">{{ counts.waiting }}</span><span class="label">Waiting for answers</span></div>
 </div>
 <h2>Case runs</h2>
 {% with rows=rows, show_case=True %}{% include "_rows.html" %}{% endwith %}
