@@ -70,7 +70,86 @@ after 3 runs with no progress.
   from the lessons that the form's Tenancy list doesn't have; reported as missing, harmless. **Done.**
 
 ### dte-latest-bill
-- Not reachable without you: DTE's sign-in ends in a security challenge. One rerun to see whether it still does.
+- **It isn't a security challenge.** In the baseline run and both runs here, the sign-in landed on DTE's maintenance
+  page ("We're conducting system maintenance. We estimate to be back online by 6:00 a.m. on Sunday, December 13").
+  robin-main's sign-in code labels any failed sign-in it can't place "unknown security challenge"; the coordinator's
+  first answer said maintenance, the finish checker called that unbacked (the record only had the code's label), and
+  the coordinator changed its answer to the wrong reason.
+- Run 1 (`0567a140`, run `048c2848cace`) and run 2 (`45db5ae3`, run `f6c4d945a34e`): **checks 67%, steps 0%**, no
+  change. Still the maintenance page in the agent's browser on Sunday evening, while a plain request to DTE's sign-in
+  pages gets the real page: most likely the agent's persistent Chrome profile keeps the redirect from the maintenance
+  window. **Stopped**: nothing in the prompts or the case can reach it.
 
 ## Later (asked 2026-12-13)
 - Cases that grade the coordinator itself, and the knowledge each learner run keeps.
+
+## Final report
+
+### Numbers
+
+| Case | Before (checks / steps) | After | Runs | Tokens | What did it |
+|---|---|---|---|---|---|
+| water-bill-apartments | 100% / 100% | 100% / 100% | 0 | – | already there |
+| stessa-learn | 100% / 100% | 100% / 100% | 0 | – | already there |
+| single-bill-apartments | 60% / 78% | **100% / 100%** | 1 | 1.86M | coordinator prompt: a site write names its item; path trimmed; prompt says to add it even if one's there |
+| water-bills-royaloak | 50% / 100% | **100% / 100%** | 1 | 0.61M | nothing: fix 1 (only a writer's saved change is a write) |
+| stessa-categorize | 100% / 67% | **100% / 100%** | 1 | 1.38M | path trimmed to what the job needs |
+| stessa-add-transaction | 86% / 91% | **100% / 100%** | 1 | 0.96M | prompt says what "Ignore all other rules" was for; Save in the form's any-order group |
+| dte-latest-bill | 67% / 0% | 67% / 0% | 2 | 0.49M | stopped: DTE's maintenance page |
+
+6 of 7 at 100% on both, from 2. Six case runs, 5.3M tokens. One prompt change in robin-main (the coordinator's).
+
+### What needs you
+1. **Stessa:** the 11/18/26 GUSTO TAX transaction (-$305.94) lost its property in the categorize run (an exploratory
+   pick on a field that saves when picked). Set it back; and judge its label (Management Fees / Property Management).
+2. **DTE:** most likely the agent's Chrome profile holds the maintenance redirect. Open DTE's sign-in once in the
+   agent's browser profile (or clear its cached redirect) and rerun `dte-latest-bill`. The todo item "sign in to
+   DTE by hand" is likely not needed.
+3. **Test leases and books:** each run of the writing cases leaves a real $1 bill or $1 transaction on 1748
+   Wordsworth; the prompts now say to add one anyway, but they pile up.
+
+### What I saw across cases
+- **The agent mostly does the job; the cases were stricter than the job.** Three of the five cases were short on
+  steps that weren't needed (a lease search, a click after saving, a tab, a pick of a value already set, the order of
+  Save and a pick). Paths now hold only what the job needs, with any-order groups where order doesn't matter.
+- **Checks can't see a field left empty or changed for the worse.** The categorize run scored 100% after clearing a
+  property. check.py matches text only.
+- **Words in a request carry further than meant.** "Ignore all other rules" removed an industry rule; "even if
+  there's already one" reaches the coordinator and checker but not the editor, who saw the earlier $1 bill and
+  stopped. The finish checker caught it, at the cost of a second editor.
+- **Cost goes to looking for precedent.** single-bill spent 1.3M of 1.86M tokens on two readers looking for a $1
+  bill's memo on other leases, for a memo that's a best guess anyway.
+- **Hidden eval lessons work:** each run learned afresh (4 lessons hidden over the six runs), and the categorize run
+  still matched the business's labels from its own reading.
+
+### Recommended next (code, outside this engagement's rules)
+1. Sign-in: report what the sign-in saw (maintenance, a captcha, a wrong password) instead of "unknown security
+   challenge" for everything; the coordinator and checker then give the true reason.
+2. Site-editor: on a field that saves when picked, never pick to try something out (a prompt line, untested here).
+3. check.py: a field check (`written: {field: Property, not_empty: true}` or "unchanged") so a cleared value fails.
+4. Hand the requester's words to write subagents, so an editor doesn't stop on "already done" the request overrides.
+
+### Grading the coordinator and each learner run (asked 2026-12-13; a design for review, nothing built)
+
+**The coordinator**, apart from whether the subagents got the job done. Scored by code from the run's log, as a
+`coordinator` part of any case's check, plus a few cases built to test one decision:
+- Objective: each item's parts include what the case names (e.g. "sub-category"), and *not included* leaves none of
+  them out. Would have caught stessa-add-transaction directly.
+- Sources: which sites it read, and that a primary source was read before any copy (`read: [bsaonline]`,
+  `not_read: [stessa]`).
+- Briefs: refused briefs, relaunches of the same brief, facts handed in given_facts that were in its knowledge.
+- Questions: asked only when the case says only the requester knows; none otherwise.
+- Finish: the first finish passes its check (no gap the checker had to send back); the answer names every write.
+- Cost: turns and subagents against the case's cheapest right run.
+- Dedicated cases: a request with a copy and a primary source; one with a vague "ignore" phrase; one where the right
+  move is to ask; one where a subagent fails and the right move is another route.
+
+**Each learner run**, graded wherever a learner runs (not only in learn cases), against truth computed by code from
+the business's own labeled history rather than written by hand:
+- Precision: each rule a learner states (payee -> category, sub-category, property) checked against the export: right,
+  wrong, or stated as fixed for a payee whose labels are mixed.
+- Recall: of the payees with a clear rule in the history (say 5+ rows, 95%+ one label), the share it found.
+- Usefulness: the learner's lessons alone applied to a held-out newest share of rows (the existing holdout upload),
+  scored for accuracy, so a lesson is judged by what it gets right next.
+- Calibration: the strength it gives each lesson against how often that lesson holds on the held-out rows.
+- Shown per learner subagent on the case run page, and over time like the other scores.
